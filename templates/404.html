@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}Page not found · Roamwell{% endblock %}
+{% block content %}
+<section class="page-wrap not-found-page"><span class="not-found-mark"><i class="fa-solid fa-compass" aria-hidden="true"></i></span><span class="eyebrow">404 · Wrong turn</span><h1>We can’t find that page.</h1><p>The link may have changed, or the page may no longer be available. Let’s get your trip back on track.</p><div class="button-row"><a class="button button-ink" href="{{ url_for('index') }}">Back to Roamwell <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><a class="button button-outline" href="{{ url_for('hotels') }}">Explore stays</a><a class="button button-text" href="{{ url_for('travel_tools') }}">Travel tools</a></div></section>
+{% endblock %}

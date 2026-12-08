@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}{{ page.title }} · Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap support-page">
+    <header class="support-hero"><span class="eyebrow">{{ page.eyebrow }}</span><h1>{{ page.title }}</h1><p>{{ page.intro }}</p></header>
+    {% if page.review_note %}<div class="review-notice" role="note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>{{ page.review_note }}</span></div>{% endif %}
+    {% if page.cards %}
+    <div class="support-card-grid">{% for card in page.cards %}<article class="support-card surface"><span class="icon-tile"><i class="fa-solid {{ card.icon }}" aria-hidden="true"></i></span><h2>{{ card.title }}</h2><p>{{ card.body }}</p><a class="button button-outline" href="{{ url_for(card.endpoint) }}">{{ card.label }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></article>{% endfor %}</div>
+    {% endif %}
+    {% if page.sections %}<div class="support-sections">{% for section in page.sections %}<section class="support-section surface"><h2>{{ section.title }}</h2><p>{{ section.body }}</p></section>{% endfor %}</div>{% endif %}
+    {% if page.faqs %}<section class="support-faqs"><h2>Common questions</h2>{% for faq in page.faqs %}<details class="faq-item surface"><summary>{{ faq.question }}<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><p>{{ faq.answer }}</p></details>{% endfor %}</section>{% endif %}
+    {% if page.links %}<nav class="button-row support-actions" aria-label="Helpful pages">{% for link in page.links %}{% if not link.anonymous or not current_user.is_authenticated %}<a class="button {% if link.style == 'primary' %}button-ink{% elif link.style == 'outline' %}button-outline{% else %}button-text{% endif %}" href="{{ url_for(link.endpoint) }}">{{ link.label }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>{% endif %}{% endfor %}</nav>{% endif %}
+</div>
+{% endblock %}

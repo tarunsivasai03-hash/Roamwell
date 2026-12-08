@@ -1,0 +1,8 @@
+{% extends 'base.html' %}
+{% block title %}Share your trip · Roamwell{% endblock %}
+{% block content %}
+<section class="page-wrap share-created-page">
+    <div class="surface share-created-card"><span class="confirmation-mark"><i class="fa-solid fa-link" aria-hidden="true"></i></span><span class="eyebrow">{{ _('A link for your travel crew') }}</span><h1>{{ _('Your read-only trip link is ready.') }}</h1><p>{{ plan.destination }} · {{ plan.days|length }} {{ _('days') }} · {{ plan.pace_label }}</p><div class="share-link-field"><label for="created-share-url">{{ _('Share link') }}</label><div class="inline-add-form"><input class="form-control" id="created-share-url" type="text" value="{{ share_url }}" readonly data-share-url><button type="button" class="button button-ink" data-copy-share>{{ _('Copy link') }}</button></div></div><p class="share-privacy-note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>{{ _('Anyone with this link can view the destination and stops. It expires after seven days and does not include your account, saved stays, or booking details.') }}</p><p class="small-copy" data-share-status aria-live="polite"></p><div class="button-row justify-content-center"><a class="button button-outline" href="{{ url_for('itinerary_generator') }}">{{ _('Back to your planner') }}</a><a class="button button-text" href="{{ url_for('shared_itinerary', token=share_url.rsplit('/', 1)[-1]) }}">{{ _('Preview shared view') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></div></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/itinerary.js', v='3') }}"></script>{% endblock %}

@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}{{ _('Join as a rental partner') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap"><section class="surface confirmation-panel"><span class="icon-tile mx-auto mb-3"><i class="fa-solid fa-car-side" aria-hidden="true"></i></span><span class="eyebrow">{{ _('Partner with Roamwell') }}</span><h1>{{ _('Help travelers find their way around.') }}</h1><p class="muted">{{ _('Create a rental partner account, add your company profile and fleet, then wait for approval before your listings appear in search.') }}</p><div class="button-row justify-content-center"><a class="button button-ink" href="{{ url_for('register') }}">{{ _('Create partner account') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><a class="button button-outline" href="{{ url_for('login') }}">{{ _('Already registered? Sign in') }}</a></div></section></div>
+{% endblock %}

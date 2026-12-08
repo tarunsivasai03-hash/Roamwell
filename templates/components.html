@@ -1,0 +1,22 @@
+{% macro page_header(eyebrow, title, description='', action_url=None, action_label=None, action_icon='fa-arrow-right') %}
+<header class="page-intro">
+    <div class="page-intro-copy">
+        {% if eyebrow %}<span class="eyebrow">{{ eyebrow }}</span>{% endif %}
+        <h1>{{ title }}</h1>
+        {% if description %}<p>{{ description }}</p>{% endif %}
+    </div>
+    {% if action_url and action_label %}<a class="button button-ink" href="{{ action_url }}">{{ action_label }} <i class="fa-solid {{ action_icon }}" aria-hidden="true"></i></a>{% endif %}
+</header>
+{% endmacro %}
+
+{% macro metric(label, value, icon='fa-chart-simple', tone='sea') %}
+<article class="metric-card"><span class="icon-tile icon-{{ tone }}"><i class="fa-solid {{ icon }}" aria-hidden="true"></i></span><div><strong class="metric-value">{{ value }}</strong><span class="metric-label">{{ label }}</span></div></article>
+{% endmacro %}
+
+{% macro empty_state(title, description, action_url=None, action_label=None, icon='fa-compass') %}
+<div class="empty-state"><span class="icon-tile"><i class="fa-solid {{ icon }}" aria-hidden="true"></i></span><h2>{{ title }}</h2><p>{{ description }}</p>{% if action_url and action_label %}<a class="button button-ink" href="{{ action_url }}">{{ action_label }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>{% endif %}</div>
+{% endmacro %}
+
+{% macro section_heading(title, description='') %}
+<div class="section-heading"><div><h2>{{ title }}</h2>{% if description %}<p>{{ description }}</p>{% endif %}</div></div>
+{% endmacro %}

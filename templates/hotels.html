@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state %}
+{% block title %}{{ _('Stays') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap page-wrap-wide">
+    {{ page_header(_('Stay somewhere good'), _('Find a stay that fits the way you travel.'), _('Compare approved properties by destination, budget, rating, and amenities.')) }}
+    <div class="listing-layout">
+        <aside class="surface filter-panel" aria-label="{{ _('Stay filters') }}">
+            <div class="section-heading"><h2>{{ _('Refine your search') }}</h2><a class="small-copy" href="{{ url_for('hotels') }}">{{ _('Clear') }}</a></div>
+            <form method="get" action="{{ url_for('hotels') }}" class="filter-groups">
+                <div class="field"><label for="hotel-search">{{ _('Destination or name') }}</label><input class="form-control" id="hotel-search" name="search" type="search" value="{{ search }}" placeholder="{{ _('City, neighborhood, or stay') }}"></div>
+                <div class="field"><label for="hotel-city">{{ _('City') }}</label><select class="form-select" id="hotel-city" name="city"><option value="">{{ _('All cities') }}</option>{% for option_city in cities %}<option value="{{ option_city }}" {% if selected_city == option_city %}selected{% endif %}>{{ option_city }}</option>{% endfor %}</select></div>
+                <div class="filter-group"><p class="filter-group-title">{{ _('Price per night · ₹') }}</p><div class="filter-inline"><div class="field"><label class="visually-hidden" for="hotel-min">{{ _('Minimum price') }}</label><input class="form-control" id="hotel-min" name="min_price" type="number" min="0" step="1" placeholder="{{ _('From') }}" value="{{ min_price if min_price is not none else '' }}"></div><div class="field"><label class="visually-hidden" for="hotel-max">{{ _('Maximum price') }}</label><input class="form-control" id="hotel-max" name="max_price" type="number" min="0" step="1" placeholder="{{ _('To') }}" value="{{ max_price if max_price is not none else '' }}"></div></div></div>
+                <div class="field"><label for="hotel-rating">{{ _('Minimum rating') }}</label><select class="form-select" id="hotel-rating" name="min_rating"><option value="">{{ _('Any rating') }}</option>{% for rating in [5,4,3,2] %}<option value="{{ rating }}" {% if min_rating == rating %}selected{% endif %}>{{ rating }}+ {{ _('stars') }}</option>{% endfor %}</select></div>
+                {% if all_amenities %}<fieldset class="filter-group"><legend class="filter-group-title">{{ _('Amenities') }}</legend>{% for amenity in all_amenities %}<label class="check-option"><input type="checkbox" name="amenities" value="{{ amenity }}" {% if amenity in selected_amenities %}checked{% endif %}> {{ amenity }}</label>{% endfor %}</fieldset>{% endif %}
+                <div class="filter-group"><p class="filter-group-title">{{ _('Sort results') }}</p><div class="filter-inline"><div class="field"><label class="visually-hidden" for="hotel-sort">{{ _('Sort by') }}</label><select class="form-select" id="hotel-sort" name="sort_by"><option value="name" {% if sort_by == 'name' %}selected{% endif %}>{{ _('Name') }}</option><option value="price" {% if sort_by == 'price' %}selected{% endif %}>{{ _('Price') }}</option><option value="rating" {% if sort_by == 'rating' %}selected{% endif %}>{{ _('Rating') }}</option></select></div><div class="field"><label class="visually-hidden" for="hotel-order">{{ _('Sort order') }}</label><select class="form-select" id="hotel-order" name="sort_order"><option value="asc" {% if sort_order == 'asc' %}selected{% endif %}>{{ _('Ascending') }}</option><option value="desc" {% if sort_order == 'desc' %}selected{% endif %}>{{ _('Descending') }}</option></select></div></div></div>
+                <button class="button button-ink" type="submit"><i class="fa-solid fa-sliders" aria-hidden="true"></i>{{ _('Apply filters') }}</button>
+            </form>
+        </aside>
+        <section aria-labelledby="results-title">
+            <div class="listing-toolbar"><p id="results-title"><strong>{{ hotels|length }}</strong> {{ _('stays match your search') }}</p><span class="small-copy">{{ _('Prices shown in Indian rupees') }}</span></div>
+            {% if hotels %}
+                <div class="card-grid card-grid-2">
+                    {% for hotel in hotels %}
+                        {% set parsed_images = hotel.images|from_json %}{% set image_path = parsed_images[0] if parsed_images else hotel.images %}
+                        <article class="stay-card">
+                            <a class="stay-image" href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}" aria-label="{{ _('View') }} {{ hotel.name }}">
+                                {% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" loading="lazy">{% else %}<span class="image-fallback"><i class="fa-solid fa-hotel" aria-hidden="true"></i></span>{% endif %}
+                                {% if current_user.is_authenticated and current_user.role == 'user' %}<span class="card-floating"><form method="post" action="{{ url_for('remove_from_wishlist' if hotel.id in saved_hotel_ids else 'add_to_wishlist', hotel_id=hotel.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="save-button" type="submit" aria-label="{{ _('Remove saved stay') if hotel.id in saved_hotel_ids else _('Save stay') }}" aria-pressed="{{ 'true' if hotel.id in saved_hotel_ids else 'false' }}"><i class="fa-{{ 'solid' if hotel.id in saved_hotel_ids else 'regular' }} fa-heart" aria-hidden="true"></i></button></form></span>{% endif %}
+                            </a>
+                            <div class="stay-card-body">
+                                <div class="stay-card-location"><i class="fa-solid fa-location-dot" aria-hidden="true"></i>{{ hotel.city }}, {{ hotel.country }}</div>
+                                <h2 class="stay-card-title"><a href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}">{{ hotel.name }}</a></h2>
+                                {% if hotel.description %}<p class="small-copy">{{ hotel.description[:120] }}{% if hotel.description|length > 120 %}…{% endif %}</p>{% endif %}
+                                <div class="stay-card-footer"><span class="rating-pill"><i class="fa-solid fa-star" aria-hidden="true"></i>{{ '%.1f'|format(hotel.rating or 0) }} <span class="muted">({{ hotel.total_reviews or 0 }})</span></span><span class="money">₹{{ '%.0f'|format(hotel.price_per_night) }} <small>/ {{ _('night') }}</small></span></div>
+                                <div class="button-row"><a class="button button-small" href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}">{{ _('View stay') }}</a><form method="post" action="{{ url_for('update_trip_stay', hotel_id=hotel.id) }}"><input type="hidden" name="action" value="add"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="button button-small button-quiet" type="submit"><i class="fa-solid fa-route" aria-hidden="true"></i>{{ _('Add to trip') }}</button></form><button type="button" class="compare-button" data-compare-item data-compare-kind="hotel" data-compare-id="{{ hotel.id }}" data-compare-name="{{ hotel.name }}" data-compare-location="{{ hotel.city }}, {{ hotel.country }}" data-compare-price="₹{{ '%.0f'|format(hotel.price_per_night) }} / {{ _('night') }}" data-compare-rating="{{ '%.1f'|format(hotel.rating or 0) }} / 5" data-compare-detail="{{ hotel.category or _('Stay') }}" data-compare-href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}" aria-pressed="false"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><span data-compare-label>{{ _('Compare') }}</span></button></div>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+                <div class="compare-tray" data-compare-tray hidden><span class="compare-count" data-compare-count>0 selected</span><button class="button button-small" type="button" data-compare-open>{{ _('Compare options') }}</button><button class="button button-small button-quiet" type="button" data-compare-clear>{{ _('Clear') }}</button></div>
+                <dialog class="compare-dialog" data-compare-dialog aria-labelledby="compare-title"><div class="compare-dialog-head"><h2 id="compare-title">{{ _('Compare stays') }}</h2><button type="button" class="button button-small button-quiet" data-compare-close>{{ _('Close') }}</button></div><div class="compare-dialog-body" data-compare-results></div></dialog>
+            {% else %}{{ empty_state(_('No stays match yet'), _('Try a nearby city, widen your price range, or clear a filter to see more options.'), url_for('hotels'), _('Clear filters'), 'fa-bed') }}{% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% from "components.html" import page_header %}
+{% block title %}{{ _('Travel translator') }} · Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header(_('Talk across languages'), _('A little help with the conversation.'), _('Translate a phrase, listen to it aloud, and turn the phone around for a reply.'), 'fa-language') }}
+    <section class="surface surface-pad translator-shell">
+        <div class="translator-languages">
+            <div class="field"><label for="sourceLang">{{ _('I speak') }}</label><select id="sourceLang" class="form-select" autocomplete="off"></select></div>
+            <span class="translator-direction" aria-hidden="true"><i class="fa-solid fa-arrow-right-arrow-left"></i></span>
+            <div class="field"><label for="targetLang">{{ _('Translate to') }}</label><select id="targetLang" class="form-select" autocomplete="off"></select></div>
+        </div>
+        <div class="translator-grid">
+            <section class="translator-card">
+                <div class="section-heading"><div><span class="eyebrow">{{ _('You') }}</span><h2>{{ _('Say something') }}</h2></div><span class="status status-neutral" id="sttStatus" role="status">{{ _('Ready') }}</span></div>
+                <div class="field"><label for="sourceText">{{ _('Your phrase') }}</label><textarea id="sourceText" class="form-control" rows="5" placeholder="{{ _('Type a phrase or use the microphone') }}"></textarea></div>
+                <button id="btnHoldToSpeak" class="button button-outline" type="button"><i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ _('Hold to speak') }}</button>
+            </section>
+            <section class="translator-card translator-card-result">
+                <div class="section-heading"><div><span class="eyebrow">{{ _('For someone there') }}</span><h2>{{ _('Translation') }}</h2></div></div>
+                <div class="field"><label for="translatedText">{{ _('Translated phrase') }}</label><textarea id="translatedText" class="form-control" rows="5" readonly aria-live="polite"></textarea></div>
+                <div class="button-row"><button id="btnTranslate" class="button button-ink" type="button"><i class="fa-solid fa-language" aria-hidden="true"></i>{{ _('Translate and speak') }}</button><button id="btnSpeakTarget" class="button button-quiet" type="button"><i class="fa-solid fa-volume-high" aria-hidden="true"></i>{{ _('Play again') }}</button></div>
+                <audio id="audioTarget" class="audio-control" controls aria-label="{{ _('Translated speech audio') }}"></audio>
+            </section>
+        </div>
+        <div class="translator-divider"><span>{{ _('Then invite a reply') }}</span></div>
+        <div class="translator-grid">
+            <section class="translator-card">
+                <div class="section-heading"><div><span class="eyebrow">{{ _('Local reply') }}</span><h2>{{ _('Hand the conversation back') }}</h2></div><span class="status status-neutral" id="sttLocalStatus" role="status">{{ _('Ready') }}</span></div>
+                <div class="field"><label for="localReply">{{ _('Reply in the selected local language') }}</label><textarea id="localReply" class="form-control" rows="5" placeholder="{{ _('Type a reply or use the microphone') }}"></textarea></div>
+                <div class="button-row"><button id="btnLocalHold" class="button button-outline" type="button"><i class="fa-solid fa-microphone" aria-hidden="true"></i>{{ _('Hold to speak') }}</button><button id="btnLocalSpeak" class="button button-quiet" type="button"><i class="fa-solid fa-volume-high" aria-hidden="true"></i>{{ _('Play reply') }}</button></div>
+                <audio id="audioLocal" class="audio-control" controls aria-label="{{ _('Local reply audio') }}"></audio>
+            </section>
+            <section class="translator-card translator-card-result">
+                <div class="section-heading"><div><span class="eyebrow">{{ _('Back to you') }}</span><h2>{{ _('Reply translation') }}</h2></div></div>
+                <div class="field"><label for="backTranslated">{{ _('What they said') }}</label><textarea id="backTranslated" class="form-control" rows="5" readonly aria-live="polite"></textarea></div>
+                <button id="btnBackTranslate" class="button button-ink" type="button"><i class="fa-solid fa-language" aria-hidden="true"></i>{{ _('Translate and speak') }}</button>
+                <audio id="audioBack" class="audio-control" controls aria-label="{{ _('Reply translation audio') }}"></audio>
+            </section>
+        </div>
+        <p class="form-note mt-3"><i class="fa-regular fa-lightbulb" aria-hidden="true"></i> {{ _('Microphone input depends on browser support and permission. You can always type your phrase instead.') }}</p>
+    </section>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+// Decode HTML entities and parse JSON
+const languagesJson = `{{ languages|tojson }}`;
+const languages = JSON.parse(languagesJson.replace(/&#34;/g, '"').replace(/&quot;/g, '"'));
+const sourceSel = document.getElementById('sourceLang');
+const targetSel = document.getElementById('targetLang');
+const sourceText = document.getElementById('sourceText');
+const translatedText = document.getElementById('translatedText');
+const localReply = document.getElementById('localReply');
+const backTranslated = document.getElementById('backTranslated');
+const audioTarget = document.getElementById('audioTarget');
+const audioLocal = document.getElementById('audioLocal');
+const audioBack = document.getElementById('audioBack');
+const btnTranslate = document.getElementById('btnTranslate');
+const btnSpeakTarget = document.getElementById('btnSpeakTarget');
+const btnLocalSpeak = document.getElementById('btnLocalSpeak');
+const btnBackTranslate = document.getElementById('btnBackTranslate');
+const btnHoldToSpeak = document.getElementById('btnHoldToSpeak');
+const sttStatus = document.getElementById('sttStatus');
+const btnLocalHold = document.getElementById('btnLocalHold');
+const sttLocalStatus = document.getElementById('sttLocalStatus');
+
+// Populate language selects
+function populate() {
+    try {
+        console.log('Languages data:', languages);
+        if (!languages || typeof languages !== 'object') {
+            console.error('Languages data is invalid:', languages);
+            return;
+        }
+        
+        Object.entries(languages).forEach(([key, cfg]) => {
+            const o1 = document.createElement('option'); 
+            o1.value = key; 
+            o1.textContent = cfg.name; 
+            sourceSel.appendChild(o1);
+            
+            const o2 = document.createElement('option'); 
+            o2.value = key; 
+            o2.textContent = cfg.name; 
+            targetSel.appendChild(o2);
+        });
+        
+        // Set default values
+        sourceSel.value = 'hi';
+        targetSel.value = 'te';
+        
+        console.log('Language dropdowns populated successfully');
+    } catch (error) {
+        console.error('Error populating language dropdowns:', error);
+    }
+}
+
+// Initialize when DOM is loaded
+document.addEventListener('DOMContentLoaded', function() {
+    populate();
+});
+
+async function callTranslate(text, source, target) {
+    const res = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, source, target }) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'translate failed');
+    return data.translated;
+}
+
+async function callTTS(text, lang) {
+    const res = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang }) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'tts failed');
+    const blob = b64ToBlob(data.audio_base64, data.mime);
+    return URL.createObjectURL(blob);
+}
+
+async function callTranslateTTS(text, source, target) {
+    const res = await fetch('/api/translate-tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, source, target }) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'translate-tts failed');
+    const blob = b64ToBlob(data.audio_base64, data.mime);
+    return { url: URL.createObjectURL(blob), translated: data.translated };
+}
+
+function b64ToBlob(b64, mime) {
+    const byteChars = atob(b64);
+    const byteNumbers = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+    const byteArray = new Uint8Array(byteNumbers);
+    return new Blob([byteArray], { type: mime || 'audio/mpeg' });
+}
+
+// STT via Web Speech API (if supported)
+let recognition = null;
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SpeechRecognition) {
+    recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = 'hi-IN';
+
+    recognition.onstart = () => sttStatus.textContent = 'Listening...';
+    recognition.onerror = () => sttStatus.textContent = 'Error';
+    recognition.onend = () => sttStatus.textContent = 'Idle';
+    recognition.onresult = (e) => {
+        let finalText = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+            const transcript = e.results[i][0].transcript;
+            if (e.results[i].isFinal) finalText += transcript;
+        }
+        sourceText.value = finalText || sourceText.value;
+    };
+
+    btnHoldToSpeak.addEventListener('mousedown', () => {
+        recognition.lang = sourceSel.value + '-IN';
+        recognition.start();
+    });
+    btnHoldToSpeak.addEventListener('mouseup', () => {
+        try { recognition.stop(); } catch (e) {}
+    });
+    btnHoldToSpeak.addEventListener('mouseleave', () => {
+        try { recognition.stop(); } catch (e) {}
+    });
+    btnHoldToSpeak.addEventListener('touchstart', (e) => { e.preventDefault(); recognition.lang = sourceSel.value + '-IN'; recognition.start(); });
+    btnHoldToSpeak.addEventListener('touchend', () => { try { recognition.stop(); } catch (e) {} });
+
+    // Second recognizer for local side
+    const localRec = new SpeechRecognition();
+    localRec.continuous = false;
+    localRec.interimResults = true;
+    localRec.lang = 'te-IN';
+    localRec.onstart = () => sttLocalStatus.textContent = 'Listening...';
+    localRec.onerror = () => sttLocalStatus.textContent = 'Error';
+    localRec.onend = () => sttLocalStatus.textContent = 'Idle';
+    localRec.onresult = (e) => {
+        let finalText = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+            const transcript = e.results[i][0].transcript;
+            if (e.results[i].isFinal) finalText += transcript;
+        }
+        if (finalText) localReply.value = finalText;
+    };
+
+    function startLocalRec() {
+        localRec.lang = targetSel.value + '-IN';
+        localRec.start();
+    }
+    function stopLocalRec() { try { localRec.stop(); } catch (e) {} }
+
+    btnLocalHold.addEventListener('mousedown', startLocalRec);
+    btnLocalHold.addEventListener('mouseup', stopLocalRec);
+    btnLocalHold.addEventListener('mouseleave', stopLocalRec);
+    btnLocalHold.addEventListener('touchstart', (e) => { e.preventDefault(); startLocalRec(); });
+    btnLocalHold.addEventListener('touchend', stopLocalRec);
+} else {
+    btnHoldToSpeak.disabled = true;
+    sttStatus.textContent = 'STT not supported in this browser';
+    btnLocalHold.disabled = true;
+    sttLocalStatus.textContent = 'STT not supported in this browser';
+}
+
+btnTranslate.addEventListener('click', async () => {
+    btnTranslate.disabled = true;
+    try {
+        const src = sourceSel.value, tgt = targetSel.value;
+        const text = sourceText.value.trim();
+        if (!text) {
+            alert('Please enter text to translate');
+            return;
+        }
+        if (!src || !tgt) {
+            alert('Please select source and target languages');
+            return;
+        }
+        const { url, translated } = await callTranslateTTS(text, src, tgt);
+        translatedText.value = translated;
+        audioTarget.src = url;
+        audioTarget.play();
+    } catch (e) { 
+        console.error('Translation error:', e);
+        alert('Translation failed: ' + (e.message || e)); 
+    }
+    finally { btnTranslate.disabled = false; }
+});
+
+btnSpeakTarget.addEventListener('click', async () => {
+    btnSpeakTarget.disabled = true;
+    try {
+        const text = translatedText.value.trim();
+        if (!text) {
+            alert('No translated text to speak');
+            return;
+        }
+        const url = await callTTS(text, targetSel.value);
+        audioTarget.src = url; 
+        audioTarget.play();
+    } catch (e) { 
+        console.error('TTS error:', e);
+        alert('Speech synthesis failed: ' + (e.message || e)); 
+    }
+    finally { btnSpeakTarget.disabled = false; }
+});
+
+btnLocalSpeak.addEventListener('click', async () => {
+    btnLocalSpeak.disabled = true;
+    try {
+        const url = await callTTS(localReply.value.trim(), targetSel.value);
+        audioLocal.src = url; audioLocal.play();
+    } catch (e) { alert(e.message || e); }
+    finally { btnLocalSpeak.disabled = false; }
+});
+
+async function doBackTranslateSpeak() {
+    btnBackTranslate.disabled = true;
+    try {
+        const src = targetSel.value, tgt = sourceSel.value;
+        const text = localReply.value.trim();
+        if (!text) {
+            alert('Please enter local reply text');
+            return;
+        }
+        if (!src || !tgt) {
+            alert('Please select source and target languages');
+            return;
+        }
+        const { url, translated } = await callTranslateTTS(text, src, tgt);
+        backTranslated.value = translated;
+        audioBack.src = url;
+        audioBack.play();
+    } catch (e) { 
+        console.error('Back translation error:', e);
+        alert('Back translation failed: ' + (e.message || e)); 
+    }
+    finally { btnBackTranslate.disabled = false; }
+}
+
+btnBackTranslate.addEventListener('click', doBackTranslateSpeak);
+</script>
+{% endblock %}
+

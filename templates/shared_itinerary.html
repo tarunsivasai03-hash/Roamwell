@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}{{ plan.destination }} trip outline · Roamwell{% endblock %}
+{% block head %}<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block content %}
+<div class="page-wrap shared-itinerary-page">
+    <header class="shared-trip-header"><span class="eyebrow">{{ _('A trip outline from Roamwell') }} · {{ plan.pace_label }}</span><h1>{{ plan.destination }}</h1><p>{{ plan.days|length }} {{ _('day') if plan.days|length == 1 else _('days') }} · {{ plan.interest|title }}</p><div class="button-row"><button type="button" class="button button-ink" data-share-plan><i class="fa-solid fa-share-nodes" aria-hidden="true"></i>{{ _('Share this plan') }}</button><button type="button" class="button button-outline" data-print><i class="fa-solid fa-print" aria-hidden="true"></i>{{ _('Print') }}</button></div><p class="small-copy" data-share-status aria-live="polite"></p></header>
+    <div class="share-privacy-note"><i class="fa-solid fa-eye" aria-hidden="true"></i><span>{{ _('This is a read-only link. Anyone who has it can view this outline; it expires seven days after creation.') }}</span></div>
+    <section class="shared-days" aria-label="{{ _('Day-by-day outline') }}">{% for day in plan.days %}<article class="trip-day-card surface"><header class="trip-day-card-head"><span class="trip-day-number">{{ '%02d'|format(day.number) }}</span><div><span class="eyebrow">{{ plan.pace_label }}</span><h2>{{ _('Day') }} {{ day.number }}</h2></div></header><p class="trip-pace-note"><i class="fa-regular fa-clock" aria-hidden="true"></i>{{ plan.pace_note }}</p>{% if day.activities %}<ol class="shared-activity-list">{% for activity in day.activities %}<li>{{ activity }}</li>{% endfor %}</ol>{% else %}<p class="trip-empty-day">{{ _('A day left open for your own discoveries.') }}</p>{% endif %}</article>{% endfor %}</section>
+    <p class="share-disclaimer">{{ _('Suggestions are a flexible starting point, not live venue, route, booking, or opening-hour information. Check local details before travelling.') }}</p>
+</div>
+<input type="hidden" value="{{ request.path }}" data-share-url>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/itinerary.js', v='3') }}"></script>{% endblock %}

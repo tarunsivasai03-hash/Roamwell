@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}{{ _('Sign in') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    <div class="auth-layout">
+        <aside class="auth-story"><div><span class="eyebrow"><i class="fa-solid fa-compass" aria-hidden="true"></i> Roamwell</span><h1>{{ _('Pick up where your next trip begins.') }}</h1><p>{{ _('Keep your stays, bookings, saved places, and travel notes together in one calm workspace.') }}</p></div><ul class="auth-benefits"><li><i class="fa-solid fa-check" aria-hidden="true"></i> {{ _('Manage hotel and vehicle bookings') }}</li><li><i class="fa-solid fa-check" aria-hidden="true"></i> {{ _('Save places you want to revisit') }}</li><li><i class="fa-solid fa-check" aria-hidden="true"></i> {{ _('Build a flexible trip outline') }}</li></ul></aside>
+        <section class="auth-form-side"><form class="auth-form" method="post" action="{{ url_for('login', next=request.args.get('next')) if request.args.get('next') else url_for('login') }}" data-loading>
+            <span class="eyebrow">{{ _('Welcome back') }}</span><h2>{{ _('Sign in to Roamwell') }}</h2><p>{{ _('Use your username or email address to continue.') }}</p>
+            <div class="flow"><div class="field"><label for="username">{{ _('Username or email') }}</label><input class="form-control" type="text" name="username" id="username" autocomplete="username" required autofocus></div><div class="field"><label for="password">{{ _('Password') }}</label><div class="input-with-action"><input class="form-control" type="password" name="password" id="password" autocomplete="current-password" required><button type="button" class="password-toggle" data-password-toggle aria-label="{{ _('Show password') }}"><i class="fa-regular fa-eye" aria-hidden="true"></i></button></div></div><button class="button button-ink" type="submit">{{ _('Sign in') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></div>
+            <p class="small-copy mt-3 mb-0">{{ _('New to Roamwell?') }} <a href="{{ url_for('register') }}">{{ _('Create an account') }}</a></p>
+        </form></section>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>document.querySelectorAll('[data-password-toggle]').forEach(button => button.addEventListener('click', () => { const field = document.getElementById('password'); const show = field.type === 'password'; field.type = show ? 'text' : 'password'; button.setAttribute('aria-label', show ? {{ _('Hide password')|tojson }} : {{ _('Show password')|tojson }}); }));</script>{% endblock %}

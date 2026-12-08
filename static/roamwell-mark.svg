@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Roamwell compass route mark</title>
+  <rect width="48" height="48" rx="15" fill="#102c3a"/>
+  <circle cx="24" cy="24" r="16.5" fill="none" stroke="#cfe0df" stroke-opacity=".68" stroke-width="1.2"/>
+  <path d="M18 34V14h8a6 6 0 0 1 0 12h-8m7 0 7 8" fill="none" stroke="#f0bd64" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.8"/>
+  <circle cx="33.5" cy="13.5" r="2.2" fill="#8bc9c0" stroke="#102c3a" stroke-width="1"/>
+</svg>

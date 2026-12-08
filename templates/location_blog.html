@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "components.html" import page_header %}
+
+{% block title %}{{ _('Destination guide') }} · Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header(_('Know before you go'), _('A better first look at somewhere new.'), _('Build a destination guide with context, highlights, and practical notes for the days ahead.'), 'fa-compass') }}
+    <section class="surface surface-pad tool-search">
+        <form method="post" class="search-form" data-loading>
+            <div class="field grow-field"><label for="guide-location">{{ _('Where are you headed?') }}</label><input class="form-control" id="guide-location" name="location" value="{{ location or '' }}" placeholder="{{ _('Try Goa, Kyoto, or the Taj Mahal') }}" autocomplete="off" required></div>
+            <button class="button button-ink" id="generateBtn" type="submit"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>{{ _('Create guide') }}</button>
+        </form>
+        {% if error %}<div class="notice notice-warning" role="status"><i class="fa-solid fa-circle-info" aria-hidden="true"></i><p>{{ error }}</p></div>{% endif %}
+        {% if found and blog_content %}
+            <div class="result-heading"><div><span class="eyebrow">{{ _('Destination notes') }}</span><h2>{{ location|title }}</h2><p>{{ _('A starting point for your own research and plans.') }}</p></div><div class="button-row"><button class="button button-outline" type="button" data-print><i class="fa-solid fa-print" aria-hidden="true"></i>{{ _('Print') }}</button><button class="button button-outline" type="button" data-share><i class="fa-solid fa-share-nodes" aria-hidden="true"></i>{{ _('Share') }}</button></div></div>
+            <article class="guide-content" id="guide-content"><pre id="guide-copy">{{ blog_content }}</pre></article>
+            <p class="form-note">{{ _('Travel information can change. Confirm opening times, local requirements, and transport details before you go.') }}</p>
+        {% else %}
+            <div class="popular-searches"><span class="eyebrow">{{ _('Popular destinations') }}</span><div class="chip-row">{% for place in ['Goa', 'Kerala', 'Rajasthan', 'Himachal Pradesh', 'Kashmir', 'Mumbai', 'Delhi', 'Kyoto'] %}<button class="chip-button" type="button" data-location="{{ place }}">{{ place }}</button>{% endfor %}</div></div>
+            <div class="tool-empty"><span class="icon-tile"><i class="fa-solid fa-map" aria-hidden="true"></i></span><div><h2>{{ _('Pick a destination to begin') }}</h2><p>{{ _('Your guide will appear here after it has been generated.') }}</p></div></div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.querySelectorAll('[data-location]').forEach(button => button.addEventListener('click', () => {
+    const input = document.getElementById('guide-location');
+    input.value = button.dataset.location;
+    input.form.requestSubmit();
+}));
+document.querySelector('[data-share]')?.addEventListener('click', async event => {
+    const title = document.querySelector('.result-heading h2')?.textContent || document.title;
+    const text = document.getElementById('guide-copy')?.textContent || '';
+    const shareData = { title, text: `${title}\n\n${text.slice(0, 4000)}`, url: window.location.href };
+    try {
+        if (navigator.share) await navigator.share(shareData);
+        else if (navigator.clipboard) {
+            await navigator.clipboard.writeText(`${shareData.text}\n\n${shareData.url}`);
+            event.currentTarget.setAttribute('aria-label', {{ _('Copied to clipboard')|tojson }});
+            event.currentTarget.querySelector('i').className = 'fa-solid fa-check';
+        } else window.prompt({{ _('Copy this guide link')|tojson }}, shareData.url);
+    } catch (error) { if (error.name !== 'AbortError') console.error('Share failed', error); }
+});
+</script>{% endblock %}

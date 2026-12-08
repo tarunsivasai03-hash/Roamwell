@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "components.html" import page_header, empty_state %}
+
+{% block title %}{{ _('Local food guide') }} · Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header(_('Taste the destination'), _('Local food, thoughtfully found.'), _('Explore regional specialties by city, then use the local tips to find a good place to try them.'), 'fa-utensils') }}
+
+    <section class="surface surface-pad tool-search">
+        <form method="post" class="search-form" data-loading>
+            <div class="field grow-field">
+                <label for="food-city">{{ _('Destination city') }}</label>
+                <input class="form-control" id="food-city" name="city" value="{{ city or '' }}" placeholder="{{ _('For example, Delhi or Hyderabad') }}" autocomplete="address-level2" required>
+            </div>
+            <button class="button button-ink" type="submit"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>{{ _('Find local dishes') }}</button>
+        </form>
+        {% if error %}<p class="form-feedback error" role="alert">{{ error }}</p>{% endif %}
+        {% if found %}
+            <div class="result-heading"><div><span class="eyebrow">{{ _('Regional food guide') }}</span><h2>{{ nearest_city|title }}</h2>{% if city and city|lower != nearest_city|lower %}<p>{{ _('Closest guide for') }} {{ city|title }}</p>{% endif %}</div><a class="button button-outline" href="{{ url_for('food_recommendations') }}">{{ _('Choose another city') }}</a></div>
+            <div class="food-columns">
+                <section class="food-group"><div class="section-heading"><div><span class="eyebrow">{{ _('Plant-forward') }}</span><h2><i class="fa-solid fa-leaf" aria-hidden="true"></i> {{ _('Vegetarian specialties') }}</h2></div></div>{% if veg_foods %}<ul>{% for food in veg_foods %}<li>{{ food }}</li>{% endfor %}</ul>{% else %}<p class="small-copy">{{ _('No vegetarian dishes were returned for this city.') }}</p>{% endif %}</section>
+                <section class="food-group food-group-warm"><div class="section-heading"><div><span class="eyebrow">{{ _('Local favorites') }}</span><h2><i class="fa-solid fa-bowl-food" aria-hidden="true"></i> {{ _('Non-vegetarian specialties') }}</h2></div></div>{% if nonveg_foods %}<ul>{% for food in nonveg_foods %}<li>{{ food }}</li>{% endfor %}</ul>{% else %}<p class="small-copy">{{ _('No dishes were returned for this city.') }}</p>{% endif %}</section>
+            </div>
+            <aside class="tip-panel"><i class="fa-regular fa-lightbulb" aria-hidden="true"></i><div><h3>{{ _('A few easy food tips') }}</h3><p>{{ _('Ask about spice levels, let a busy local spot guide your choice, and mention dietary needs clearly before ordering.') }}</p></div></aside>
+        {% else %}
+            <div class="popular-searches"><span class="eyebrow">{{ _('Popular starting points') }}</span><div class="chip-row">{% for quick_city in ['Delhi', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Kolkata', 'Pune', 'Jaipur'] %}<button class="chip-button" type="button" data-city="{{ quick_city }}">{{ quick_city }}</button>{% endfor %}</div></div>
+            <div class="tool-empty"><span class="icon-tile"><i class="fa-solid fa-location-dot" aria-hidden="true"></i></span><div><h2>{{ _('Start with a city') }}</h2><p>{{ _('We’ll show regional dishes available in our food guide for your destination.') }}</p></div></div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.querySelectorAll('[data-city]').forEach(button => button.addEventListener('click', () => {
+    const input = document.getElementById('food-city');
+    input.value = button.dataset.city;
+    input.form.requestSubmit();
+}));
+</script>{% endblock %}

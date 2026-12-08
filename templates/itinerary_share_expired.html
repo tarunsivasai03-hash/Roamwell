@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}Trip link expired · Roamwell{% endblock %}
+{% block content %}
+<section class="page-wrap not-found-page"><span class="not-found-mark"><i class="fa-regular fa-clock" aria-hidden="true"></i></span><span class="eyebrow">{{ _('Share link expired') }}</span><h1>{{ _('This trip link has run its course.') }}</h1><p>{{ _('Shared trip links last for seven days. Ask the trip owner to create a fresh link, or start an outline of your own.') }}</p><div class="button-row"><a class="button button-ink" href="{{ url_for('itinerary_generator') }}">{{ _('Open the trip planner') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></div></section>
+{% endblock %}

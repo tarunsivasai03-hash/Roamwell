@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block title %}{{ _('Rental workspace') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap"><section class="surface confirmation-panel"><span class="icon-tile mx-auto mb-3"><i class="fa-solid fa-car-side" aria-hidden="true"></i></span><span class="eyebrow">{{ _('Rental partner') }}</span><h1>{{ _('Open your rental workspace') }}</h1><p class="muted">{{ _('Manage company details, fleet listings, and incoming reservations from your rental dashboard.') }}</p><a class="button button-ink" href="{{ url_for('vehicle_rental_dashboard') }}">{{ _('Go to rental workspace') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></section></div>
+{% endblock %}

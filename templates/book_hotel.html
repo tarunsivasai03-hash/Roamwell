@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}{{ _('Book') }} {{ hotel.name }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    <nav aria-label="{{ _('Breadcrumb') }}" class="small-copy mb-3"><a href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}">{{ hotel.name }}</a> <span aria-hidden="true">/</span> {{ _('Booking details') }}</nav>
+    <div class="two-column">
+        <section class="surface surface-pad"><span class="eyebrow">{{ _('Reservation request') }}</span><h1>{{ _('Choose your dates') }}</h1><p class="muted">{{ hotel.name }} · {{ hotel.city }}</p>
+            <div class="form-note mb-3"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ available_rooms }} {{ _('rooms are currently listed as available. Availability is checked again when you submit.') }}</div>
+            <form method="post" action="{{ url_for('book_hotel', hotel_id=hotel.id) }}" class="flow" data-loading>
+                <div class="form-grid"><div class="field"><label for="check_in">{{ _('Check-in') }}</label><input class="form-control" type="date" id="check_in" name="check_in" value="{{ request.form.get('check_in','') }}" required></div><div class="field"><label for="check_out">{{ _('Check-out') }}</label><input class="form-control" type="date" id="check_out" name="check_out" value="{{ request.form.get('check_out','') }}" required></div><div class="field"><label for="rooms">{{ _('Rooms') }}</label><input class="form-control" type="number" id="rooms" name="rooms" min="1" max="{{ available_rooms or 1 }}" value="{{ request.form.get('rooms','1') }}" required><span class="field-help">{{ _('Up to') }} {{ available_rooms }} {{ _('currently available') }}</span></div><div class="field"><label for="guests">{{ _('Guests') }}</label><input class="form-control" type="number" id="guests" name="guests" min="1" max="20" value="{{ request.form.get('guests','2') }}" required></div><div class="field span-all"><label for="special_requests">{{ _('Special requests') }} <span class="muted">({{ _('optional') }})</span></label><textarea class="form-control" id="special_requests" name="special_requests" maxlength="1000" placeholder="{{ _('Anything the property should know before you arrive?') }}">{{ request.form.get('special_requests','') }}</textarea></div></div>
+                <div class="form-actions"><button class="button button-ink" type="submit">{{ _('Confirm reservation') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button><a class="button button-quiet" href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}">{{ _('Back to stay') }}</a></div>
+            </form>
+        </section>
+        <aside class="surface surface-pad booking-summary"><span class="eyebrow">{{ _('Your stay') }}</span><h2>{{ hotel.name }}</h2><p class="small-copy"><i class="fa-solid fa-location-dot" aria-hidden="true"></i> {{ hotel.address }}, {{ hotel.city }}</p><div class="divider"></div><div class="summary-row"><span>{{ _('Rate per room, per night') }}</span><strong id="price_per_night" data-rate="{{ hotel.price_per_night }}">₹{{ '%.0f'|format(hotel.price_per_night) }}</strong></div><div class="summary-row"><span>{{ _('Estimated total') }}</span><strong id="total_price" data-currency="INR">—</strong></div><p class="field-help mt-3">{{ _('This app records your reservation request and does not collect online payment.') }}</p></aside>
+    </div>
+</div>
+{% endblock %}

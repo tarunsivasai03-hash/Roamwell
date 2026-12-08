@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% from 'components.html' import empty_state %}
+{% block title %}Roamwell — {{ _('Make room for elsewhere') }}{% endblock %}
+{% block content %}
+<div class="home-page">
+    <section class="home-hero">
+        <div class="home-hero-layout">
+            <div class="home-hero-copy">
+                <span class="eyebrow"><i class="fa-solid fa-compass" aria-hidden="true"></i>{{ _('Travel, thoughtfully planned') }}</span>
+                <h1>{{ _('Make room for elsewhere.') }}</h1>
+                <p>{{ _('Find a place to stay, choose how you’ll get around, and shape a trip that still feels like yours.') }}</p>
+                <div class="button-row home-hero-actions"><a class="button button-sun" href="{{ url_for('hotels') }}">{{ _('Explore stays') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><a class="home-text-link" href="{{ url_for('itinerary_generator') }}">{{ _('Start with a trip plan') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></div>
+                <div class="home-hero-note"><span class="home-note-icon"><i class="fa-solid fa-location-dot" aria-hidden="true"></i></span><span><strong>{{ _('One place to begin') }}</strong><small>{{ _('Stays, rentals, saved places, and travel tools') }}</small></span></div>
+            </div>
+            <figure class="home-hero-photo"><img src="{{ url_for('static', filename='samples/hotels/hotel1.jpeg') }}" alt="A quiet resort pool beside palm trees at sunset"><figcaption><span class="photo-caption-mark"><i class="fa-solid fa-sun" aria-hidden="true"></i></span><span><strong>{{ _('Take the scenic pause') }}</strong><small>{{ _('The best plans leave a little breathing room.') }}</small></span></figcaption></figure>
+        </div>
+        <section class="home-search surface" aria-label="{{ _('Start planning') }}">
+            <div class="home-search-tabs" role="tablist" aria-label="{{ _('Choose what to plan') }}">
+                <button class="home-search-tab is-active" type="button" role="tab" id="home-tab-stays" aria-selected="true" aria-controls="home-search-form" data-home-search-mode="stays"><i class="fa-solid fa-bed" aria-hidden="true"></i>{{ _('Stays') }}</button>
+                <button class="home-search-tab" type="button" role="tab" id="home-tab-rentals" aria-selected="false" aria-controls="home-search-form" data-home-search-mode="rentals" tabindex="-1"><i class="fa-solid fa-car-side" aria-hidden="true"></i>{{ _('Car rentals') }}</button>
+                <button class="home-search-tab" type="button" role="tab" id="home-tab-trip" aria-selected="false" aria-controls="home-search-form" data-home-search-mode="trip" tabindex="-1"><i class="fa-solid fa-route" aria-hidden="true"></i>{{ _('Trip planner') }}</button>
+            </div>
+            <form class="home-search-form" id="home-search-form" method="get" action="{{ url_for('hotels') }}" role="tabpanel" aria-labelledby="home-tab-stays" data-home-search-form data-stays-action="{{ url_for('hotels') }}" data-rentals-action="{{ url_for('vehicle_rentals') }}" data-trip-action="{{ url_for('itinerary_generator') }}">
+                <div class="home-search-intro"><span class="eyebrow" data-search-eyebrow>{{ _('Find your next stay') }}</span><strong data-search-title>{{ _('Where to?') }}</strong></div>
+                <div class="field home-search-field"><label for="home-search" data-search-label>{{ _('City, area, or property') }}</label><div class="home-search-input"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input class="form-control" id="home-search" name="search" type="search" placeholder="{{ _('Try Jaipur or a hotel name') }}" autocomplete="off" required></div></div>
+                <input type="hidden" name="days" value="3" data-trip-default disabled><input type="hidden" name="interest" value="culture" data-trip-default disabled>
+                <button class="button button-ink home-search-submit" type="submit"><span data-search-submit-label>{{ _('Search stays') }}</span> <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+                <a class="button button-outline home-rental-link" href="{{ url_for('vehicle_rentals') }}" data-search-secondary><i class="fa-solid fa-car-side" aria-hidden="true"></i>{{ _('Browse rentals') }}</a>
+            </form>
+        </section>
+    </section>
+
+    <div class="page-wrap home-content">
+        <section class="home-start-section">
+            <div class="section-heading"><div><span class="eyebrow">{{ _('Pick up where you are') }}</span><h2>{{ _('A few good ways to get going.') }}</h2></div><p>{{ _('Start with the part of the trip you already know.') }}</p></div>
+            <div class="home-entry-grid">
+                <a href="{{ url_for('hotels') }}" class="home-entry home-entry-stay"><span class="home-entry-icon"><i class="fa-solid fa-bed" aria-hidden="true"></i></span><span class="home-entry-copy"><strong>{{ _('Find a stay') }}</strong><small>{{ _('Search approved hotels and guest stays.') }}</small></span><i class="fa-solid fa-arrow-right home-entry-arrow" aria-hidden="true"></i></a>
+                <a href="{{ url_for('vehicle_rentals') }}" class="home-entry home-entry-drive"><span class="home-entry-icon"><i class="fa-solid fa-car-side" aria-hidden="true"></i></span><span class="home-entry-copy"><strong>{{ _('Find a rental') }}</strong><small>{{ _('Compare vehicles for your route.') }}</small></span><i class="fa-solid fa-arrow-right home-entry-arrow" aria-hidden="true"></i></a>
+                <a href="{{ url_for('itinerary_generator') }}" class="home-entry home-entry-plan"><span class="home-entry-icon"><i class="fa-solid fa-route" aria-hidden="true"></i></span><span class="home-entry-copy"><strong>{{ _('Shape an itinerary') }}</strong><small>{{ _('Make a flexible day-by-day outline.') }}</small></span><i class="fa-solid fa-arrow-right home-entry-arrow" aria-hidden="true"></i></a>
+            </div>
+        </section>
+
+        {% if popular_cities %}<section class="section-block home-destinations-section"><div class="section-heading"><div><span class="eyebrow">{{ _('Places in the Roamwell collection') }}</span><h2>{{ _('Start with a destination.') }}</h2></div><a class="home-text-link" href="{{ url_for('hotels') }}">{{ _('Browse all stays') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></div><div class="home-destination-list">{% for city in popular_cities %}<a class="home-destination-chip" href="{{ url_for('hotels', city=city) }}"><i class="fa-solid fa-location-dot" aria-hidden="true"></i><span>{{ city }}</span><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>{% endfor %}</div></section>{% endif %}
+
+        <section class="section-block home-stays-section">
+            <div class="section-heading"><div><span class="eyebrow">{{ _('Places to stay') }}</span><h2>{{ _('A place to settle in.') }}</h2><p>{{ _('Explore currently approved stays and save the ones you want to revisit.') }}</p></div><a href="{{ url_for('hotels') }}" class="button button-outline">{{ _('Browse all stays') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></div>
+            {% if hotels %}
+                <div class="home-stay-grid">{% for hotel in hotels %}
+                    {% set parsed_images = hotel.images|from_json %}{% set image_path = parsed_images[0] if parsed_images else hotel.images %}
+                    <article class="home-stay-card"><a class="home-stay-photo" href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}" aria-label="{{ _('View') }} {{ hotel.name }}">{% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" loading="lazy">{% else %}<span class="image-fallback"><i class="fa-solid fa-hotel" aria-hidden="true"></i></span>{% endif %}<span class="home-stay-place"><i class="fa-solid fa-location-dot" aria-hidden="true"></i>{{ hotel.city }}{% if hotel.state %}, {{ hotel.state }}{% endif %}</span></a><div class="home-stay-info"><div class="home-stay-title-row"><h3><a href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}">{{ hotel.name }}</a></h3><span class="rating-pill"><i class="fa-solid fa-star" aria-hidden="true"></i>{{ '%.1f'|format(hotel.rating or 0) }}</span></div><div class="home-stay-bottom"><span class="small-copy">{{ hotel.category|title if hotel.category else _('Hotel') }}{% if hotel.total_reviews %} · {{ hotel.total_reviews }} {{ _('reviews') }}{% endif %}</span><strong class="money">₹{{ '%.0f'|format(hotel.price_per_night) }} <small>/ {{ _('night') }}</small></strong></div></div></article>
+                {% endfor %}</div>
+            {% else %}
+                {{ empty_state(_('New stays are on the way'), _('There are no approved stays to feature yet. Explore rentals or start outlining your trip.'), url_for('vehicle_rentals'), _('Explore rentals'), 'fa-hotel') }}
+            {% endif %}
+        </section>
+
+        <section class="home-planner-panel section-block">
+            <div class="home-planner-art" aria-hidden="true"><span class="planner-orbit planner-orbit-one"></span><span class="planner-orbit planner-orbit-two"></span><span class="planner-compass"><i class="fa-solid fa-compass"></i></span><span class="planner-dot planner-dot-one"></span><span class="planner-dot planner-dot-two"></span></div>
+            <div class="home-planner-copy"><span class="eyebrow">{{ _('Your trip, your pace') }}</span><h2>{{ _('Keep the outline. Leave space for the unexpected.') }}</h2><p>{{ _('Build a day-by-day starting point around a destination and what you enjoy. Save stays beside it as you browse.') }}</p><div class="button-row"><a class="button button-sun" href="{{ url_for('itinerary_generator') }}">{{ _('Open the trip planner') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a><a class="home-planner-secondary" href="{{ url_for('wishlist') }}">{{ _('Visit your saved stays') }}</a></div></div>
+        </section>
+
+        <section class="section-block home-tools-section">
+            <div class="section-heading"><div><span class="eyebrow">{{ _('Useful while you travel') }}</span><h2>{{ _('A little help along the way.') }}</h2></div><p>{{ _('Practical tools for the moments around the booking.') }}</p></div>
+            <div class="home-tool-grid">
+                <a class="home-tool-card" href="{{ url_for('food_recommendations') }}"><span class="home-tool-icon tool-icon-food"><i class="fa-solid fa-utensils" aria-hidden="true"></i></span><span><strong>{{ _('Find local food') }}</strong><small>{{ _('Look up regional specialties by city.') }}</small></span><i class="fa-solid fa-arrow-right home-tool-arrow" aria-hidden="true"></i></a>
+                <a class="home-tool-card" href="{{ url_for('translator') }}"><span class="home-tool-icon tool-icon-translate"><i class="fa-solid fa-language" aria-hidden="true"></i></span><span><strong>{{ _('Bridge a language gap') }}</strong><small>{{ _('Translate and speak a phrase.') }}</small></span><i class="fa-solid fa-arrow-right home-tool-arrow" aria-hidden="true"></i></a>
+                <a class="home-tool-card" href="{{ url_for('location_blog') }}"><span class="home-tool-icon tool-icon-guide"><i class="fa-solid fa-map" aria-hidden="true"></i></span><span><strong>{{ _('Get to know a place') }}</strong><small>{{ _('Create a destination guide.') }}</small></span><i class="fa-solid fa-arrow-right home-tool-arrow" aria-hidden="true"></i></a>
+            </div>
+            <a class="button button-outline mt-3" href="{{ url_for('travel_tools') }}">{{ _('Explore all travel tools') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+        </section>
+    </div>
+</div>
+{% endblock %}
