@@ -1,6 +1,7 @@
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
 from datetime import datetime
+import hashlib
 
 db = SQLAlchemy()
 
@@ -25,6 +26,13 @@ class User(UserMixin, db.Model):
     admin_profile = db.relationship('Admin', foreign_keys='Admin.user_id', backref='user')
     vehicle_bookings = db.relationship('VehicleBooking', backref='user', lazy=True)
     vehicle_rentals = db.relationship('VehicleRental', backref='owner', lazy=True)
+
+    def session_mark(self):
+        """Changes with the password, so old sessions stop working after a change."""
+        return hashlib.sha256((self.password_hash or '').encode('utf-8')).hexdigest()[:16]
+
+    def get_id(self):
+        return f'{self.id}:{self.session_mark()}'
 
 class Hotel(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -239,3 +247,74 @@ class Complaint(db.Model):
     
     # No user_id - completely anonymous
 
+class Notification(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    message = db.Column(db.String(300), nullable=False)
+    link = db.Column(db.String(200), nullable=True)
+    is_read = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class SavedTrip(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    title = db.Column(db.String(120), nullable=False)
+    plan_json = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+# The tables below hold everything added after the first release, so existing tables never change.
+
+class ListingPhoto(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(10), nullable=False)  # hotel, vehicle
+    listing_id = db.Column(db.Integer, nullable=False)
+    path = db.Column(db.String(200), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.Index('ix_photo_listing', 'kind', 'listing_id'),)
+
+class DateBlock(db.Model):
+    """Units a partner has taken off sale. end_date is the day they are free again."""
+    id = db.Column(db.Integer, primary_key=True)
+    hotel_id = db.Column(db.Integer, db.ForeignKey('hotel.id'), nullable=True, index=True)
+    room_type_id = db.Column(db.Integer, db.ForeignKey('room_type.id'), nullable=True)
+    vehicle_id = db.Column(db.Integer, db.ForeignKey('vehicle.id'), nullable=True, index=True)
+    start_date = db.Column(db.Date, nullable=False)
+    end_date = db.Column(db.Date, nullable=False)
+    units = db.Column(db.Integer, nullable=False)
+    note = db.Column(db.String(200), nullable=True)
+
+class CancellationPolicy(db.Model):
+    kind = db.Column(db.String(10), primary_key=True)  # hotel, rental
+    listing_id = db.Column(db.Integer, primary_key=True)
+    days_before = db.Column(db.Integer, nullable=False)
+
+class BookingTerms(db.Model):
+    """The cancellation terms in force when a booking was made."""
+    kind = db.Column(db.String(10), primary_key=True)  # stay, rental
+    booking_id = db.Column(db.Integer, primary_key=True)
+    days_before = db.Column(db.Integer, nullable=False)
+
+class ReviewReply(db.Model):
+    kind = db.Column(db.String(10), primary_key=True)  # hotel, vehicle
+    review_id = db.Column(db.Integer, primary_key=True)
+    text = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class Suspension(db.Model):
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), primary_key=True)
+    reason = db.Column(db.String(200), nullable=False)
+    hidden_listings = db.Column(db.Text, nullable=False)  # JSON: listings to restore later
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class Trip(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    name = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class TripItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    trip_id = db.Column(db.Integer, db.ForeignKey('trip.id'), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False)  # stay, rental, plan
+    ref_id = db.Column(db.Integer, nullable=False)
+    __table_args__ = (db.UniqueConstraint('kind', 'ref_id', name='unique_trip_item'),)

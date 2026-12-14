@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header %}
+{% block title %}{{ _('Account settings') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('Account settings'), _('Keep your contact details current and your password safe.')) }}
+    <div class="two-column">
+        <section class="surface surface-pad">
+            <h2>{{ _('Your details') }}</h2>
+            <p class="small-copy">{{ _('You sign in as') }} <strong>{{ current_user.username }}</strong>.</p>
+            <form method="post" action="{{ url_for('features.account') }}" class="flow">
+                <div class="form-grid">
+                    <div class="field"><label for="first_name">{{ _('First name') }}</label><input class="form-control" id="first_name" name="first_name" value="{{ current_user.first_name }}" maxlength="50" autocomplete="given-name" required></div>
+                    <div class="field"><label for="last_name">{{ _('Last name') }}</label><input class="form-control" id="last_name" name="last_name" value="{{ current_user.last_name }}" maxlength="50" autocomplete="family-name" required></div>
+                    <div class="field"><label for="email">{{ _('Email') }}</label><input class="form-control" type="email" id="email" name="email" value="{{ current_user.email }}" maxlength="120" autocomplete="email" required></div>
+                    <div class="field"><label for="phone">{{ _('Phone') }} <span class="muted">({{ _('optional') }})</span></label><input class="form-control" type="tel" id="phone" name="phone" value="{{ current_user.phone or '' }}" maxlength="20" autocomplete="tel"></div>
+                </div>
+                <div class="form-actions"><button class="button" type="submit">{{ _('Save details') }}</button></div>
+            </form>
+        </section>
+        <section class="surface surface-pad">
+            <h2>{{ _('Change password') }}</h2>
+            <form method="post" action="{{ url_for('features.change_password') }}" class="flow">
+                <div class="field"><label for="current_password">{{ _('Current password') }}</label><input class="form-control" type="password" id="current_password" name="current_password" autocomplete="current-password" required></div>
+                <div class="field"><label for="new_password">{{ _('New password') }}</label><input class="form-control" type="password" id="new_password" name="new_password" minlength="8" autocomplete="new-password" required><span class="field-help">{{ _('At least 8 characters') }}</span></div>
+                <div class="field"><label for="confirm_password">{{ _('Repeat the new password') }}</label><input class="form-control" type="password" id="confirm_password" name="confirm_password" minlength="8" autocomplete="new-password" required></div>
+                <div class="form-actions"><button class="button button-ink" type="submit">{{ _('Change password') }}</button></div>
+            </form>
+        </section>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ _('Photos') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('Photos of') ~ ' ' ~ title, _('Extra photos appear on the public listing next to the main one.'), back, _('Back to workspace')) }}
+    <section class="surface surface-pad">
+        <form method="post" enctype="multipart/form-data" class="flow">
+            <div class="field"><label for="photos">{{ _('Add photos') }}</label><input class="form-control" type="file" id="photos" name="photos" accept="image/*" multiple required><span class="field-help">{{ photos|length }} {{ _('of') }} {{ maximum }} {{ _('used. JPG, PNG, GIF, or WebP, up to 5 MB per upload.') }}</span></div>
+            <div class="form-actions"><button class="button" type="submit">{{ _('Upload') }}</button></div>
+        </form>
+    </section>
+    {% if photos %}<div class="card-grid section-block">{% for photo in photos %}
+        <article class="object-card"><img class="photo-thumb" src="{{ url_for('static', filename=photo.path) }}" alt="{{ title }}, {{ _('photo') }} {{ loop.index }}">
+            <form method="post" action="{{ url_for('partner.delete_photo', photo_id=photo.id) }}" data-confirm="{{ _('Remove this photo?') }}"><button class="button button-small button-quiet" type="submit">{{ _('Remove') }}</button></form>
+        </article>{% endfor %}
+    </div>{% endif %}
+</div>
+{% endblock %}
