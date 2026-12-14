@@ -15,6 +15,8 @@ Roamwell is a Flask travel platform for discovering stays and vehicle rentals, p
 - Review bookings, cancel where allowed, and leave eligible reviews.
 - Every booking, whether made on the website, in the chat assistant, or by voice, starts as a pending request. The property or rental company confirms or declines it.
 - Add a booking to your calendar with an .ics download.
+- Listings can show up to ten extra photos, and each property or rental company sets how late a confirmed booking can be cancelled online (1 to 30 days before). A booking keeps the terms it was made under.
+- Group stays, car rentals, and an itinerary into a named trip.
 
 Roamwell does not process payments or issue refunds. Displayed totals are booking estimates; travelers arrange payment and refund terms with the property or rental company.
 
@@ -31,7 +33,7 @@ Roamwell does not process payments or issue refunds. Displayed totals are bookin
 
 - In-app notifications tell partners about new requests and cancellations, and tell travelers when a request is confirmed, declined, or completed. Partners are also told when a listing is approved or rejected.
 - Account settings let you change your name, email, phone, and password. Changing the password signs out your other devices.
-- Roamwell does not send email or text messages.
+- When a mail server is configured, the same notifications are also sent by email, and travelers and partners can reset a forgotten password with a one-hour, single-use link. Without one, nothing is emailed. Roamwell does not send text messages.
 
 ### Traveler, partner, and admin workspaces
 
@@ -39,6 +41,8 @@ Roamwell does not process payments or issue refunds. Displayed totals are bookin
 - Hotel partners manage profiles, room types, inventory, and reservations.
 - Vehicle rental partners manage company profiles, vehicles, and reservation requests.
 - Administrators review listings and traveler complaints.
+- Partners add photos, block dates on an availability calendar, set a cancellation policy, reply to reviews, and see booking estimates by month.
+- The superadmin can search accounts, suspend them (which signs them out and takes their listings off sale), and restore them.
 - Role checks protect the corresponding dashboards and actions.
 
 ### Travel tools
@@ -68,7 +72,10 @@ Food suggestions and destination guides are also available. AI-generated locatio
 | Area | Routes |
 | --- | --- |
 | Public information | /, /about, /contact, /help-center, /guides, /terms, /privacy |
-| Account | /register, /login, /logout, /account, /notifications |
+| Account | /register, /login, /logout, /account, /notifications, /forgot-password, /reset-password/&lt;token&gt; |
+| Trips | /trips, /trips/&lt;trip_id&gt; |
+| Partner tools | /partner/&lt;kind&gt;/&lt;id&gt;/photos, /partner/&lt;kind&gt;/&lt;id&gt;/calendar, /partner/&lt;kind&gt;/&lt;id&gt;/policy, /partner/earnings |
+| Account management | /superadmin/users |
 | Discovery | /hotels, /hotel/&lt;hotel_id&gt;, /vehicle-rentals, /vehicle-rental/&lt;rental_id&gt; |
 | Traveler | /user/dashboard, /manage-bookings, /manage-vehicle-bookings, /wishlist, /itinerary-generator |
 | Booking | /book/&lt;hotel_id&gt;, /book-room/&lt;room_type_id&gt;, /book-vehicle/&lt;vehicle_id&gt;, confirmations, availability, and cancellation routes |
@@ -84,7 +91,7 @@ Food suggestions and destination guides are also available. AI-generated locatio
 
 Travel tool slugs are currency, weather, time-zone, distance, budget, packing, expenses, flights, documents, emergency, phrases, splitter, insurance, visa, and units. The phrases page redirects to /translator.
 
-Most route handlers are in app.py. Booking rules (availability, prices, status changes, notifications) are in booking_service.py. Account, notification, saved itinerary, and calendar routes are in features.py. Rate limits and password checks are in security.py, form checks in validation.py, and the itinerary format in trips.py. SQLAlchemy models are in models.py. Tests are in tests/. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
+Most route handlers are in app.py. Booking rules (availability, prices, status changes, notifications) are in booking_service.py. Account, notification, saved itinerary, and calendar routes are in features.py. Rate limits and password checks are in security.py, form checks in validation.py, and the itinerary format in trips.py. Partner tools are in partner.py, account management in admin_users.py, trip pages in journeys.py, image uploads in uploads.py, and email in mailer.py. SQLAlchemy models are in models.py. Tests are in tests/. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
 
 ## Run locally
 
@@ -116,7 +123,7 @@ init_db.py creates missing tables and required service accounts. It does not mig
 
 ### Upgrading an existing database
 
-This version adds the notification and saved_trip tables. Back up the database, then run python init_db.py before starting the server. Existing tables are not changed. Everyone who was signed in has to sign in once more.
+Newer versions add tables (notifications, saved itineraries, photos, blocked dates, cancellation terms, review replies, suspensions, and trips). Back up the database, then run python init_db.py before starting the server. Existing tables are not changed. Anyone signed in since before password-linked sessions has to sign in once more.
 
 ## Run the tests
 
@@ -137,6 +144,12 @@ Set secrets in the process or hosting environment. Do not commit them to source 
 | BOOTSTRAP_KEY | Protects POST /api/bootstrap-superadmin when configured; send it with the X-Bootstrap-Key header or supported form field. |
 | OPENROUTESERVICE_API_KEY | Optional server-side address lookup on the vehicle booking form. |
 | GEMINI_API_KEY | Enables AI location guide generation through the google-genai package. |
+| MAIL_SERVER | SMTP server. Email and password reset are off without it. |
+| MAIL_PORT | SMTP port, 587 by default. |
+| MAIL_USERNAME, MAIL_PASSWORD | SMTP sign-in, if the server needs one. |
+| MAIL_FROM | Sender address. |
+| MAIL_USE_TLS | STARTTLS is on unless set to 0. |
+| PUBLIC_URL | The site's address, used for links in emails. Required for email links when FLASK_ENV is production. |
 | VAPI_WEBHOOK_SECRET | Required for voice booking. Without it, POST /api/vapi/webhook returns 503. Send it as X-VAPI-Secret or a Bearer token. |
 
 Currency and weather tools call their public providers from the browser and do not use these environment keys. Translation and speech use the installed provider libraries and may fail when those providers are unavailable.
@@ -167,6 +180,7 @@ Currency and weather tools call their public providers from the browser and do n
 
 Checked on 2026-12-14 with Python 3.11 and Flask 3.0, not the versions pinned above:
 
-- The automated tests in tests/ cover booking rules and concurrency, status changes, permissions, the chat and voice channels, account changes, notifications, saved itineraries, calendar files, uploads, and page loading for each role.
+- The automated tests in tests/ cover booking rules and concurrency, status changes, permissions, the chat and voice channels, account changes, notifications, saved itineraries, calendar files, uploads, photos, blocked dates, cancellation terms, review replies, earnings, suspension, trips, password reset, and page loading for each role.
 - The booking, notification, account, and itinerary pages were tried in a browser with sample data, at desktop and phone widths.
-- Email is not sent, live translation and speech providers were not exercised, and the concurrency check ran on SQLite only.
+- Email was tested with a stand-in sender, never a real mail server. Live translation and speech providers were not exercised, and the concurrency check ran on SQLite only.
+- Online payments, a map view, and live flight status are not built; each needs an account with an outside provider.

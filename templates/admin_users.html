@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ _('Accounts') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap page-wrap-wide">
+    {{ page_header('', _('Accounts'), _('Suspending an account signs it out and takes its listings off sale.'), url_for('superadmin_dashboard'), _('Platform controls')) }}
+    <form method="get" class="search-form mb-3"><div class="field grow-field"><label for="q">{{ _('Search by name, username, or email') }}</label><input class="form-control" type="search" id="q" name="q" value="{{ search }}"></div><button class="button button-ink" type="submit">{{ _('Search') }}</button></form>
+    <section class="surface surface-pad"><div class="table-wrap"><table class="data-table">
+        <thead><tr><th>{{ _('Account') }}</th><th>{{ _('Email') }}</th><th>{{ _('Role') }}</th><th>{{ _('Status') }}</th><th>{{ _('Action') }}</th></tr></thead>
+        <tbody>{% for user in page.items %}{% set hold = suspensions.get(user.id) %}<tr>
+            <td><strong>{{ user.first_name }} {{ user.last_name }}</strong><br><span class="small-copy">@{{ user.username }}</span></td><td>{{ user.email }}</td><td>{{ user.role|replace('_', ' ') }}</td>
+            <td>{% if hold %}<span class="status status-cancelled">{{ _('Suspended') }}</span><br><span class="small-copy">{{ hold.reason }}</span>{% else %}<span class="status status-approved">{{ _('Active') }}</span>{% endif %}</td>
+            <td>{% if user.role == 'superadmin' %}<span class="small-copy">{{ _('Protected') }}</span>
+                {% elif hold %}<form method="post" action="{{ url_for('admin_users.restore', user_id=user.id) }}"><input type="hidden" name="q" value="{{ search }}"><button class="button button-small" type="submit">{{ _('Restore') }}</button></form>
+                {% else %}<form method="post" action="{{ url_for('admin_users.suspend', user_id=user.id) }}" class="button-row" data-confirm="{{ _('Suspend this account?') }}"><input type="hidden" name="q" value="{{ search }}"><label class="visually-hidden" for="reason-{{ user.id }}">{{ _('Reason') }}</label><input class="form-control reason-input" id="reason-{{ user.id }}" name="reason" placeholder="{{ _('Reason') }}" maxlength="200" required><button class="button button-small button-danger" type="submit">{{ _('Suspend') }}</button></form>{% endif %}</td>
+        </tr>{% else %}<tr><td colspan="5">{{ _('No accounts match that search.') }}</td></tr>{% endfor %}</tbody>
+    </table></div></section>
+    {% if page.pages > 1 %}<nav class="button-row section-block" aria-label="{{ _('Pages') }}">{% if page.has_prev %}<a class="button button-small button-quiet" href="{{ url_for('admin_users.users', page=page.prev_num, q=search) }}">{{ _('Previous') }}</a>{% endif %}<span class="small-copy">{{ page.page }} / {{ page.pages }}</span>{% if page.has_next %}<a class="button button-small button-quiet" href="{{ url_for('admin_users.users', page=page.next_num, q=search) }}">{{ _('Next') }}</a>{% endif %}</nav>{% endif %}
+</div>
+{% endblock %}

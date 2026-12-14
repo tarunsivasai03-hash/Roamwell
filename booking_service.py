@@ -9,11 +9,17 @@ from collections import namedtuple
 from datetime import date, datetime, timedelta
 
 from flask import url_for
+from sqlalchemy import event
 
-from models import db, Booking, Hotel, Notification, RoomType, Vehicle, VehicleBooking
+import mailer
+from models import (db, Booking, BookingTerms, CancellationPolicy, DateBlock, Hotel, Notification,
+                    RoomType, Suspension, User, Vehicle, VehicleBooking)
 
 ACTIVE_STATUSES = ('pending', 'confirmed')
 MAX_NIGHTS = 90
+# Days before the start that a confirmed booking can still be cancelled online.
+DEFAULT_CANCEL_DAYS = 1
+CANCEL_CHOICES = (1, 2, 3, 7, 14, 30)
 
 # action: (statuses it can start from, status it leads to)
 TRANSITIONS = {
@@ -34,9 +40,59 @@ class BookingError(Exception):
 
 
 def notify(user_id, message, link=None):
-    """Queue an in-app notification. The caller commits."""
-    if user_id:
-        db.session.add(Notification(user_id=user_id, message=message[:300], link=link))
+    """Queue an in-app notification, and an email if mail is set up. The caller commits."""
+    if not user_id:
+        return
+    db.session.add(Notification(user_id=user_id, message=message[:300], link=link))
+    if mailer.configured():
+        user = db.session.get(User, user_id)
+        base = mailer.public_url()
+        if user and user.email and base:
+            body = message + (f'\n\n{base}{link}' if link else '')
+            db.session.info.setdefault('emails', []).append((user.email, 'Roamwell update', body))
+
+
+@event.listens_for(db.session, 'after_commit')
+def _send_queued_mail(session):
+    # Only mail about changes that were really saved.
+    for message in session.info.pop('emails', []):
+        mailer.send(*message)
+
+
+@event.listens_for(db.session, 'after_rollback')
+def _drop_queued_mail(session):
+    session.info.pop('emails', None)
+
+
+def is_suspended(user_id):
+    return db.session.get(Suspension, user_id) is not None
+
+
+def cancel_days(kind, listing_id):
+    """The current policy of a property ('hotel') or rental company ('rental')."""
+    policy = db.session.get(CancellationPolicy, (kind, listing_id))
+    return policy.days_before if policy else DEFAULT_CANCEL_DAYS
+
+
+def booking_cancel_days(booking):
+    """The terms this booking was made under."""
+    kind = 'rental' if isinstance(booking, VehicleBooking) else 'stay'
+    terms = db.session.get(BookingTerms, (kind, booking.id))
+    return terms.days_before if terms else DEFAULT_CANCEL_DAYS
+
+
+def traveler_cancel_problem(booking):
+    """Why the traveler cannot cancel online, or None if they can."""
+    if booking.status not in TRANSITIONS['cancel'][0]:
+        return f'This booking is already {booking.status}, so it cannot be changed that way.'
+    starts = booking.pickup_date if isinstance(booking, VehicleBooking) else booking.check_in
+    if starts <= date.today():
+        return 'Bookings that have started cannot be cancelled online. Contact the provider for help.'
+    days = booking_cancel_days(booking)
+    if booking.status == 'confirmed' and (starts - date.today()).days < days:
+        return (f'This booking could be cancelled online until {days} days before it starts. '
+                'Contact the provider for help.')
+    return None
 
 
 def parse_date_range(start, end, same_day=False):
@@ -71,7 +127,14 @@ def rooms_free(hotel, start, end, room_type=None):
     """Rooms still available for every night of the stay."""
     bookings = _overlapping([hotel.id], start, end)
     inactive = {r.id for r in RoomType.query.filter_by(hotel_id=hotel.id, is_active=False)}
-    return _rooms_left(hotel, bookings, inactive, start, end, room_type)
+    blocks = _hotel_blocks([hotel.id], start, end)
+    return _rooms_left(hotel, bookings, inactive, start, end, room_type, blocks)
+
+
+def _hotel_blocks(hotel_ids, start, end):
+    return DateBlock.query.filter(
+        DateBlock.hotel_id.in_(hotel_ids), DateBlock.start_date < end, DateBlock.end_date > start,
+    ).all()
 
 
 def _overlapping(hotel_ids, start, end):
@@ -83,12 +146,14 @@ def _overlapping(hotel_ids, start, end):
     ).all()
 
 
-def _rooms_left(hotel, bookings, inactive, start, end, room_type=None):
-    """bookings holds this hotel's active bookings that overlap the dates."""
-    spans = [(b.check_in, b.check_out, b.rooms) for b in bookings if b.room_type_id not in inactive]
+def _rooms_left(hotel, bookings, inactive, start, end, room_type=None, blocks=()):
+    """bookings and blocks hold what overlaps the dates for this hotel."""
+    taken = [(b.check_in, b.check_out, b.rooms, b.room_type_id) for b in bookings]
+    taken += [(b.start_date, b.end_date, b.units, b.room_type_id) for b in blocks]
+    spans = [(first, last, units) for first, last, units, type_id in taken if type_id not in inactive]
     free = (hotel.total_rooms or 0) - peak_units(spans, start, end)
     if room_type is not None:
-        typed = [(b.check_in, b.check_out, b.rooms) for b in bookings if b.room_type_id == room_type.id]
+        typed = [(first, last, units) for first, last, units, type_id in taken if type_id == room_type.id]
         free = min(free, (room_type.total_rooms or 0) - peak_units(typed, start, end))
     return max(0, free)
 
@@ -109,9 +174,12 @@ def stay_options(hotels, check_in=None, check_out=None, guests=1, rooms=1):
     ids = [hotel.id for hotel in hotels]
     if check_in and check_out:
         start, end, bookings = check_in, check_out, _overlapping(ids, check_in, check_out)
+        blocks = _hotel_blocks(ids, check_in, check_out)
     else:
-        start, end, bookings = date.today(), date.today(), []
-    types, booked = {}, {}
+        start, end, bookings, blocks = date.today(), date.today(), [], []
+    types, booked, blocked = {}, {}, {}
+    for block in blocks:
+        blocked.setdefault(block.hotel_id, []).append(block)
     for room_type in RoomType.query.filter(RoomType.hotel_id.in_(ids)):
         types.setdefault(room_type.hotel_id, []).append(room_type)
     for booking in bookings:
@@ -122,17 +190,18 @@ def stay_options(hotels, check_in=None, check_out=None, guests=1, rooms=1):
         own = types.get(hotel.id, [])
         inactive = {t.id for t in own if not t.is_active}
         here = booked.get(hotel.id, [])
+        closed = blocked.get(hotel.id, [])
         offers = []
         if own:
             for room_type in own:
                 if not room_type.is_active or not room_type.max_occupancy:
                     continue
                 needed = max(rooms, math.ceil(guests / room_type.max_occupancy))
-                free = _rooms_left(hotel, here, inactive, start, end, room_type)
+                free = _rooms_left(hotel, here, inactive, start, end, room_type, closed)
                 if free >= needed:
                     offers.append(Offer(room_type, needed, room_type.price_per_night, free))
         elif guests <= 20:
-            free = _rooms_left(hotel, here, inactive, start, end)
+            free = _rooms_left(hotel, here, inactive, start, end, blocks=closed)
             if free >= rooms:
                 offers.append(Offer(None, rooms, hotel.price_per_night, free))
         if offers:
@@ -150,6 +219,8 @@ def vehicles_free(vehicle, start, end):
         VehicleBooking.return_date >= start,
     ).all()
     spans = [(b.pickup_date, b.return_date, b.quantity or 1) for b in bookings]
+    spans += [(b.start_date, b.end_date, b.units) for b in DateBlock.query.filter(
+        DateBlock.vehicle_id == vehicle.id, DateBlock.start_date < end, DateBlock.end_date > start)]
     return max(0, (vehicle.total_vehicles or 0) - peak_units(spans, start, end))
 
 
@@ -214,6 +285,9 @@ def book_stay(user, hotel, check_in, check_out, rooms, guests, room_type=None, s
             booking_reference=_reference('BK', Booking),
         )
         db.session.add(booking)
+        db.session.flush()
+        db.session.add(BookingTerms(kind='stay', booking_id=booking.id,
+                                    days_before=cancel_days('hotel', hotel.id)))
         notify(hotel.owner_id,
                f'New booking request {booking.booking_reference} for {hotel.name}, {check_in:%d %b} to {check_out:%d %b}.',
                url_for('hotel_dashboard'))
@@ -250,6 +324,9 @@ def book_vehicle(user, vehicle, pickup_date, return_date, quantity, pickup_time,
             booking_reference=_reference('VB', VehicleBooking),
         )
         db.session.add(booking)
+        db.session.flush()
+        db.session.add(BookingTerms(kind='rental', booking_id=booking.id,
+                                    days_before=cancel_days('rental', company.id)))
         notify(company.owner_id,
                f'New rental request {booking.booking_reference} for {vehicle.make} {vehicle.model}, '
                f'{pickup_date:%d %b} to {return_date:%d %b}.',
@@ -271,8 +348,10 @@ def change_status(booking, action, by_traveler=False):
         raise BookingError(f'This booking is already {booking.status}, so it cannot be changed that way.')
     if action == 'complete' and starts > date.today():
         raise BookingError('You can mark a booking complete once it has started.')
-    if by_traveler and starts <= date.today():
-        raise BookingError('Bookings that have started cannot be cancelled online. Contact the provider for help.')
+    if by_traveler:
+        problem = traveler_cancel_problem(booking)
+        if problem:
+            raise BookingError(problem)
 
     # The status condition stops two people changing the same booking at once.
     changed = db.session.execute(

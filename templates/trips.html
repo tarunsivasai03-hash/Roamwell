@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ _('My trips') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('My trips'), _('Put the stays, rentals, and itinerary for one journey side by side.')) }}
+    <section class="surface surface-pad"><form method="post" class="search-form"><div class="field grow-field"><label for="name">{{ _('Name a new trip') }}</label><input class="form-control" id="name" name="name" maxlength="100" placeholder="{{ _('Kerala in February') }}" required></div><button class="button" type="submit">{{ _('Create trip') }}</button></form></section>
+    {% if trips %}<div class="card-grid card-grid-2 section-block">{% for trip in trips %}<article class="object-card"><h2 class="stay-card-title">{{ trip.name }}</h2><p>{{ counts[trip.id] }} {{ _('item') if counts[trip.id] == 1 else _('items') }}</p><div class="button-row"><a class="button button-small" href="{{ url_for('journeys.detail', trip_id=trip.id) }}">{{ _('Open') }}</a></div></article>{% endfor %}</div>
+    {% else %}<div class="section-block">{{ empty_state(_('No trips yet'), _('Name a trip above, then add your bookings and itinerary to it.'), None, None, 'fa-suitcase-rolling') }}</div>{% endif %}
+</div>
+{% endblock %}

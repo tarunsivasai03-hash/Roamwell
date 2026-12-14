@@ -2,6 +2,7 @@
 
 Uses a throwaway database and upload folder, never your own data.
 """
+import atexit
 import io
 import json
 import os
@@ -34,11 +35,14 @@ PASSWORD = 'test-pass-123'
 START = date.today() + timedelta(days=10)
 
 
-def tearDownModule():
+def remove_temp():
     with app.app_context():
         db.session.remove()
         db.engine.dispose()
     shutil.rmtree(TEMP, ignore_errors=True)
+
+
+atexit.register(remove_temp)  # after every test module has finished
 
 
 def day(offset):

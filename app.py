@@ -29,11 +29,15 @@ try:
     from google import genai
 except Exception:
     genai = None  # Optional until the maintained Google Gen AI SDK is installed.
-from models import db, User, Hotel, Booking, Admin, RoomType, RoomAvailability, Review, Wishlist, VehicleRental, Vehicle, VehicleBooking, VehicleReview, Complaint
+from models import db, User, Hotel, Booking, Admin, RoomType, RoomAvailability, Review, Wishlist, VehicleRental, Vehicle, VehicleBooking, VehicleReview, Complaint, Suspension
 from sqlalchemy import case, or_
 import booking_service
+from admin_users import admin_users
 from booking_service import BookingError
 from features import features
+from journeys import journeys
+from partner import partner, purge_listing
+from uploads import delete_upload, save_image
 from security import rate_limit, verify_password_and_upgrade, _rate_hits
 from trips import TRIP_PACES, normalize_trip_plan
 from validation import FormError, form_number, form_text
@@ -635,10 +639,15 @@ def safe_local_redirect(target, fallback):
 def load_user(session_id):
     user_id, _, mark = str(session_id).partition(':')
     user = db.session.get(User, int(user_id)) if user_id.isdigit() else None
-    return user if user and mark == user.session_mark() else None
+    if not user or mark != user.session_mark() or booking_service.is_suspended(user.id):
+        return None
+    return user
 
 
 app.register_blueprint(features)
+app.register_blueprint(partner)
+app.register_blueprint(journeys)
+app.register_blueprint(admin_users)
 app.jinja_env.globals.update(today=date.today)
 
 
@@ -649,45 +658,6 @@ def invalid_form(error):
     return redirect(request.path)
 
 MAX_SPEECH_TEXT = 5000
-
-
-IMAGE_SIGNATURES = {
-    'jpg': (b'\xff\xd8\xff',),
-    'jpeg': (b'\xff\xd8\xff',),
-    'png': (b'\x89PNG\r\n\x1a\n',),
-    'gif': (b'GIF87a', b'GIF89a'),
-    'webp': (b'RIFF',),
-}
-
-
-def save_image(field, folder, prefix):
-    """Save an uploaded image under a generated name. Returns None if no file was sent."""
-    file = request.files.get(field)
-    if not file or not file.filename:
-        return None
-    extension = file.filename.rsplit('.', 1)[-1].lower()
-    header = file.stream.read(12)
-    file.stream.seek(0)
-    valid = header.startswith(IMAGE_SIGNATURES.get(extension, ()))
-    if extension == 'webp':
-        valid = valid and header[8:12] == b'WEBP'
-    if not valid:
-        raise ValueError('Upload a JPG, PNG, GIF, or WebP image.')
-    upload_dir = os.path.join(app.static_folder, 'uploads', folder)
-    os.makedirs(upload_dir, exist_ok=True)
-    filename = f"{prefix}_{secrets.token_hex(8)}.{extension}"
-    file.save(os.path.join(upload_dir, filename))
-    return f"uploads/{folder}/{filename}"
-
-
-def delete_upload(path, folder):
-    """Delete a previously uploaded file, only if it really is inside its upload folder."""
-    if not path:
-        return
-    base = os.path.realpath(os.path.join(app.static_folder, 'uploads', folder))
-    target = os.path.realpath(os.path.join(base, os.path.basename(path)))
-    if os.path.dirname(target) == base and os.path.isfile(target):
-        os.remove(target)
 
 
 @app.errorhandler(413)
@@ -890,6 +860,9 @@ def login():
         ).first()
         
         if user and verify_password_and_upgrade(user, password):
+            if booking_service.is_suspended(user.id):
+                flash('This account is suspended. Contact the site administrator.', 'error')
+                return render_template('login.html')
             login_user(user)
             next_page = request.args.get('next')
             
@@ -1289,10 +1262,12 @@ def superadmin_dashboard():
         flash('Access denied!', 'error')
         return redirect(url_for('index'))
     
-    pending_hotels = Hotel.query.filter_by(is_approved=False).all()
+    suspended = db.session.query(Suspension.user_id)
+    pending_hotels = Hotel.query.filter(Hotel.is_approved.is_(False), Hotel.owner_id.notin_(suspended)).all()
     approved_hotels = Hotel.query.filter_by(is_approved=True).all()
     all_hotels = Hotel.query.all()  # Total hotels count
-    pending_vehicle_rentals = VehicleRental.query.filter_by(is_approved=False).all()
+    pending_vehicle_rentals = VehicleRental.query.filter(
+        VehicleRental.is_approved.is_(False), VehicleRental.owner_id.notin_(suspended)).all()
     approved_vehicle_rentals = VehicleRental.query.filter_by(is_approved=True).all()
     all_users = User.query.all()
     admins = Admin.query.all()
@@ -1330,6 +1305,9 @@ def approve_hotel(hotel_id):
         return redirect(url_for('superadmin_dashboard'))
     
     hotel = Hotel.query.get_or_404(hotel_id)
+    if booking_service.is_suspended(hotel.owner_id):
+        flash('Restore the owner account first.', 'error')
+        return redirect(url_for('superadmin_dashboard'))
     hotel.is_approved = True
     booking_service.notify(hotel.owner_id, f'{hotel.name} was approved and is now listed.', url_for('hotel_dashboard'))
     db.session.commit()
@@ -1354,6 +1332,7 @@ def reject_hotel(hotel_id):
         return redirect(url_for('superadmin_dashboard'))
     booking_service.notify(hotel.owner_id, f'{hotel.name} was not approved and has been removed.')
     Wishlist.query.filter_by(hotel_id=hotel.id).delete()
+    purge_listing('hotel', hotel.id)
     db.session.delete(hotel)
     db.session.commit()
     
@@ -1372,6 +1351,9 @@ def approve_vehicle_rental(rental_id):
         return redirect(url_for('superadmin_dashboard'))
     
     rental = VehicleRental.query.get_or_404(rental_id)
+    if booking_service.is_suspended(rental.owner_id):
+        flash('Restore the owner account first.', 'error')
+        return redirect(url_for('superadmin_dashboard'))
     rental.is_approved = True
     booking_service.notify(rental.owner_id, f'{rental.name} was approved and is now listed.',
                            url_for('vehicle_rental_dashboard'))
@@ -1397,6 +1379,7 @@ def reject_vehicle_rental(rental_id):
         return redirect(url_for('superadmin_dashboard'))
     booking_service.notify(rental.owner_id, f'{rental.name} was not approved and has been removed.')
     for vehicle in rental.vehicles:
+        purge_listing('vehicle', vehicle.id)
         db.session.delete(vehicle)
     db.session.delete(rental)
     db.session.commit()
@@ -2433,9 +2416,12 @@ def vehicle_rentals():
 def vehicle_rental_detail(rental_id):
     """Vehicle rental detail page"""
     rental = VehicleRental.query.get_or_404(rental_id)
-    
+    if not rental.is_approved and not (current_user.is_authenticated and
+                                       (current_user.id == rental.owner_id or current_user.role == 'superadmin')):
+        abort(404)
+
     # Get available vehicles
-    available_vehicles = Vehicle.query.filter_by(
+    available_vehicles= Vehicle.query.filter_by(
         rental_company_id=rental_id,
         is_active=True
     ).all()
@@ -2444,7 +2430,10 @@ def vehicle_rental_detail(rental_id):
     pickup_date = request.args.get('pickup_date')
     return_date = request.args.get('return_date')
     
-    return render_template('vehicle_rental_detail.html', 
+    reviews = (VehicleReview.query.filter_by(rental_company_id=rental_id, is_verified=True)
+               .order_by(VehicleReview.created_at.desc()).limit(10).all())
+    return render_template('vehicle_rental_detail.html',
+                         reviews=reviews,
                          rental=rental,
                          vehicles=available_vehicles,
                          pickup_date=pickup_date,
@@ -3563,7 +3552,7 @@ def _vapi_traveler(data):
     if not username:
         raise BookingError('Missing username')
     user = User.query.filter_by(username=username).first()
-    if not user or user.role != 'user':
+    if not user or user.role != 'user' or booking_service.is_suspended(user.id):
         raise BookingError('User not found or cannot book', 404)
     return user
 

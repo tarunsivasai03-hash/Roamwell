@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ trip.name }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', trip.name, (first.strftime('%d %b') ~ ' to ' ~ last.strftime('%d %b %Y') ~ '. Booking estimate ₹' ~ ('%.0f'|format(total))) if first else _('Add your bookings and itinerary below.'), url_for('journeys.index'), _('All trips')) }}
+    <div class="two-column">
+        <div class="flow">
+            {% for starts, ends, item, booking in bookings %}<article class="surface surface-pad">
+                <div class="section-heading"><div><h2>{{ booking.hotel.name if item.kind == 'stay' else booking.vehicle.make ~ ' ' ~ booking.vehicle.model }}</h2><p>{{ _('Stay') if item.kind == 'stay' else _('Car rental') }}, {{ starts.strftime('%a %d %b') }} {{ _('to') }} {{ ends.strftime('%a %d %b %Y') }}</p></div><span class="status status-{{ booking.status }}">{{ booking.status }}</span></div>
+                <p class="small-copy">{% if item.kind == 'stay' %}{{ booking.hotel.address }}, {{ booking.hotel.city }}{% else %}{{ _('Pickup at') }} {{ booking.pickup_location }}, {{ booking.pickup_time.strftime('%I:%M %p') }}{% endif %}. ₹{{ '%.0f'|format(booking.total_amount) }}</p>
+                <div class="button-row"><a class="button button-small" href="{{ url_for('booking_confirmation' if item.kind == 'stay' else 'vehicle_booking_confirmation', booking_id=booking.id) }}">{{ _('Booking details') }}</a><form method="post" action="{{ url_for('journeys.remove_item', trip_id=trip.id, item_id=item.id) }}"><button class="button button-small button-quiet" type="submit">{{ _('Take out of trip') }}</button></form></div>
+            </article>{% endfor %}
+            {% for item, saved, plan in plans %}<article class="surface surface-pad"><h2>{{ saved.title }}</h2>
+                {% for day in plan.days %}<p><strong>{{ _('Day') }} {{ day.number }}.</strong> {{ day.activities|join('; ') if day.activities else _('Open day') }}</p>{% endfor %}
+                <div class="button-row"><form method="post" action="{{ url_for('features.open_itinerary', trip_id=saved.id) }}"><button class="button button-small" type="submit">{{ _('Open in planner') }}</button></form><form method="post" action="{{ url_for('journeys.remove_item', trip_id=trip.id, item_id=item.id) }}"><button class="button button-small button-quiet" type="submit">{{ _('Take out of trip') }}</button></form></div>
+            </article>{% endfor %}
+            {% if not bookings and not plans %}{{ empty_state(_('This trip is empty'), _('Choose a booking or saved itinerary to add.'), None, None, 'fa-suitcase-rolling') }}{% endif %}
+        </div>
+        <aside class="flow">
+            <section class="surface surface-pad"><h2>{{ _('Add to this trip') }}</h2>
+                {% if choices %}<form method="post" action="{{ url_for('journeys.add_item', trip_id=trip.id) }}" class="flow"><div class="field"><label for="item">{{ _('Booking or itinerary') }}</label><select class="form-select" id="item" name="item" required>{% for value, text in choices %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></div><button class="button button-ink" type="submit">{{ _('Add') }}</button></form>
+                {% else %}<p class="muted">{{ _('Everything you have is already in a trip.') }}</p>{% endif %}
+                <p class="small-copy mt-3 mb-0"><a href="{{ url_for('hotels') }}">{{ _('Find a stay') }}</a> · <a href="{{ url_for('vehicle_rentals') }}">{{ _('Rent a car') }}</a> · <a href="{{ url_for('itinerary_generator') }}">{{ _('Plan the days') }}</a></p>
+            </section>
+            <form method="post" action="{{ url_for('journeys.delete', trip_id=trip.id) }}" data-confirm="{{ _('Delete this trip? Your bookings stay as they are.') }}"><button class="button button-small button-quiet" type="submit">{{ _('Delete trip') }}</button></form>
+        </aside>
+    </div>
+</div>
+{% endblock %}

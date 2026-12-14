@@ -3,17 +3,22 @@ import json
 import re
 from datetime import datetime, timedelta
 
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
+from flask import (Blueprint, Response, abort, current_app, flash, redirect, render_template, request,
+                   session, url_for)
 from flask_login import current_user, login_required, login_user
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
-from models import db, Booking, Notification, SavedTrip, User, VehicleBooking
+import booking_service
+import mailer
+from models import db, Booking, Notification, SavedTrip, TripItem, User, VehicleBooking
 from security import rate_limit, verify_password_and_upgrade
 from trips import normalize_trip_plan
 
 features = Blueprint('features', __name__)
 
 MAX_SAVED_TRIPS = 20
+RESET_LINK_SECONDS = 3600
 EMAIL_PATTERN = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
 
@@ -72,6 +77,68 @@ def change_password():
         login_user(current_user._get_current_object())
         flash('Password changed. Other signed-in devices have been signed out.', 'success')
     return redirect(url_for('features.account'))
+
+
+# ----- Forgotten password -----
+
+def _reset_serializer():
+    return URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt='roamwell-password-reset')
+
+
+def reset_token(user):
+    # The mark changes with the password, so a link works only once.
+    return _reset_serializer().dumps([user.id, user.session_mark()])
+
+
+def _user_for_token(token):
+    try:
+        user_id, mark = _reset_serializer().loads(token, max_age=RESET_LINK_SECONDS)
+    except (BadSignature, ValueError, TypeError):
+        return None
+    user = db.session.get(User, user_id)
+    if not user or user.session_mark() != mark or booking_service.is_suspended(user.id):
+        return None
+    return user
+
+
+@features.route('/forgot-password', methods=['GET', 'POST'])
+@rate_limit('forgot', 5, 900)
+def forgot_password():
+    available = mailer.configured() and bool(mailer.public_url())
+    if request.method == 'POST' and available:
+        email = request.form.get('email', '').strip()
+        user = User.query.filter(db.func.lower(User.email) == email.lower()).first() if email else None
+        if user and not booking_service.is_suspended(user.id):
+            link = mailer.public_url() + url_for('features.reset_password', token=reset_token(user))
+            mailer.send(user.email, 'Reset your Roamwell password',
+                        f'Hello {user.first_name},\n\nChoose a new password here. The link works once, '
+                        f'for one hour:\n{link}\n\nIf you did not ask for this, you can ignore it.')
+        # The same answer either way, so nobody can find out which addresses have accounts.
+        flash('If that address has an account, a reset link is on its way.', 'success')
+        return redirect(url_for('login'))
+    return render_template('forgot_password.html', available=available)
+
+
+@features.route('/reset-password/<token>', methods=['GET', 'POST'])
+@rate_limit('reset', 10, 900)
+def reset_password(token):
+    user = _user_for_token(token)
+    if not user:
+        flash('That reset link has expired or was already used. Ask for a new one.', 'error')
+        return redirect(url_for('features.forgot_password'))
+    if request.method == 'POST':
+        new = request.form.get('new_password', '')
+        if len(new) < 8:
+            flash('Use a password with at least 8 characters.', 'error')
+        elif new != request.form.get('confirm_password', ''):
+            flash('The passwords do not match.', 'error')
+        else:
+            user.password_hash = generate_password_hash(new)
+            db.session.commit()
+            flash('Password changed. Sign in with the new one.', 'success')
+            return redirect(url_for('login'))
+        return redirect(request.path)
+    return render_template('reset_password.html', username=user.username)
 
 
 # ----- Notifications -----
@@ -150,6 +217,7 @@ def open_itinerary(trip_id):
 @login_required
 def delete_itinerary(trip_id):
     trip = SavedTrip.query.filter_by(id=trip_id, user_id=current_user.id).first_or_404()
+    TripItem.query.filter_by(kind='plan', ref_id=trip.id).delete()
     db.session.delete(trip)
     db.session.commit()
     flash('Itinerary deleted.', 'success')

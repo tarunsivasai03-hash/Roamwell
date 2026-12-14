@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ _('Cancellation policy') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('Cancellation policy'), listing.name, back, _('Back to workspace')) }}
+    <section class="surface surface-pad">
+        <form method="post" class="flow">
+            <div class="field"><label for="days_before">{{ _('Travelers can cancel a confirmed booking online until') }}</label><select class="form-select" id="days_before" name="days_before">{% for days in choices %}<option value="{{ days }}" {% if days == current %}selected{% endif %}>{{ days }} {{ _('day') if days == 1 else _('days') }} {{ _('before it starts') }}</option>{% endfor %}</select></div>
+            <p class="small-copy">{{ _('Bookings already made keep the terms they were made under.') }}</p>
+            <div class="form-actions"><button class="button" type="submit">{{ _('Save policy') }}</button></div>
+        </form>
+    </section>
+</div>
+{% endblock %}

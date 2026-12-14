@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state, metric %}
+{% block title %}{{ _('Earnings') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('Earnings'), _('Booking estimates by the month the stay or rental starts. Roamwell does not collect payments.'), back, _('Back to workspace')) }}
+    <div class="metric-grid">{{ metric(_('Bookings'), totals.count, 'fa-calendar-check') }}{{ metric(_('Confirmed and completed'), '₹%.0f'|format(totals.earned), 'fa-indian-rupee-sign') }}{{ metric(_('Still pending'), '₹%.0f'|format(totals.pending), 'fa-hourglass-half') }}{{ metric(_('Cancelled'), totals.cancelled, 'fa-ban') }}</div>
+    {% if rows %}<section class="surface surface-pad"><div class="table-wrap"><table class="data-table">
+        <thead><tr><th>{{ _('Month') }}</th><th>{{ _('Bookings') }}</th><th>{{ _('Confirmed and completed') }}</th><th>{{ _('Pending') }}</th><th>{{ _('Cancelled') }}</th><th><span class="visually-hidden">{{ _('Compared with the best month') }}</span></th></tr></thead>
+        <tbody>{% for month, row in rows %}<tr><th scope="row">{{ month.strftime('%b %Y') }}</th><td>{{ row.count }}</td><td>₹{{ '%.0f'|format(row.earned) }}</td><td>₹{{ '%.0f'|format(row.pending) }}</td><td>{{ row.cancelled }}</td><td><span class="bar" style="width: {{ ((row.earned + row.pending) / highest * 100)|round|int if highest else 0 }}%"></span></td></tr>{% endfor %}</tbody>
+    </table></div></section>{% else %}{{ empty_state(_('No bookings yet'), _('Monthly totals will appear once travelers book with you.'), None, None, 'fa-chart-column') }}{% endif %}
+</div>
+{% endblock %}
