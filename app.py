@@ -15,6 +15,7 @@ import base64
 import math
 import hmac
 import secrets
+from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 from typing import Dict, Optional
 from io import BytesIO
@@ -1439,8 +1440,41 @@ def add_admin():
     flash(f'User "{user.username}" has been promoted to admin!', 'success')
     return redirect(url_for('superadmin_dashboard'))
 
+def stay_request():
+    """Dates and party size from the address bar, shared by the stay search and stay pages."""
+    check_in_text = request.args.get('check_in', '').strip()
+    check_out_text = request.args.get('check_out', '').strip()
+    check_in = check_out = error = None
+    if check_in_text or check_out_text:
+        if check_in_text and check_out_text:
+            try:
+                check_in, check_out = booking_service.parse_date_range(check_in_text, check_out_text)
+            except BookingError as problem:
+                error = problem.message
+        else:
+            error = 'Choose both a check-in and a check-out date.'
+
+    guests = request.args.get('guests', type=int)
+    rooms = request.args.get('rooms', type=int)
+    guests = min(max(guests, 1), 100) if guests is not None else None
+    rooms = min(max(rooms, 1), 20) if rooms is not None else None
+
+    params = {}
+    if check_in:
+        params.update(check_in=check_in.isoformat(), check_out=check_out.isoformat())
+    if guests:
+        params['guests'] = guests
+    if rooms:
+        params['rooms'] = rooms
+    return SimpleNamespace(
+        check_in=check_in, check_out=check_out, check_in_text=check_in_text, check_out_text=check_out_text,
+        guests=guests, rooms=rooms, error=error, params=params,
+        nights=(check_out - check_in).days if check_in else 0)
+
+
 @app.route('/hotels')
 def hotels():
+    stay = stay_request()
     # Get all search parameters
     search = request.args.get('search', '').strip()
     city = request.args.get('city', '').strip()
@@ -1471,12 +1505,13 @@ def hotels():
     if city:
         query = query.filter_by(city=city)
     
-    # Price range filter
-    if min_price is not None:
-        query = query.filter(Hotel.price_per_night >= min_price)
-    if max_price is not None:
-        query = query.filter(Hotel.price_per_night <= max_price)
-    
+    # Price range filter (with dates or guests, the price of the offered room is checked below)
+    if not stay.params:
+        if min_price is not None:
+            query = query.filter(Hotel.price_per_night >= min_price)
+        if max_price is not None:
+            query = query.filter(Hotel.price_per_night <= max_price)
+
     # Rating filter
     if min_rating:
         query = query.filter(Hotel.rating >= min_rating)
@@ -1504,7 +1539,22 @@ def hotels():
             query = query.order_by(Hotel.name.asc())
     
     hotels = query.all()
-    
+
+    # Keep only stays that can take this party, and remember the cheapest way for each
+    offers = {}
+    if stay.params:
+        options = booking_service.stay_options(
+            hotels, stay.check_in, stay.check_out, stay.guests or 1, stay.rooms or 1)
+        for hotel in hotels:
+            for offer in options.get(hotel.id, []):
+                if ((min_price is None or offer.room_rate >= min_price)
+                        and (max_price is None or offer.room_rate <= max_price)):
+                    offers[hotel.id] = offer
+                    break
+        hotels = [hotel for hotel in hotels if hotel.id in offers]
+        if sort_by == 'price':
+            hotels.sort(key=lambda hotel: offers[hotel.id].nightly, reverse=sort_order == 'desc')
+
     # Get filter options
     cities = db.session.query(Hotel.city).filter_by(is_approved=True).distinct().all()
     cities = [city[0] for city in cities]
@@ -1525,7 +1575,9 @@ def hotels():
             item.hotel_id for item in Wishlist.query.filter_by(user_id=current_user.id).all()
         }
 
-    return render_template('hotels.html', 
+    return render_template('hotels.html',
+                         stay=stay,
+                         offers=offers,
                          hotels=hotels, 
                          cities=cities, 
                          all_amenities=sorted(all_amenities),
@@ -1546,18 +1598,14 @@ def hotel_detail(hotel_id):
         flash('Hotel not found!', 'error')
         return redirect(url_for('hotels'))
     
-    # Get check-in and check-out dates from query parameters
-    check_in_str = request.args.get('check_in')
-    check_out_str = request.args.get('check_out')
-    
-    # Rooms free for the requested dates, otherwise the listed inventory
+    # With dates: what is free and what it takes to fit the party. Otherwise the listed inventory.
+    stay = stay_request()
     available_rooms = hotel.available_rooms or 0
-    if check_in_str and check_out_str:
-        try:
-            check_in, check_out = booking_service.parse_date_range(check_in_str, check_out_str)
-            available_rooms = booking_service.rooms_free(hotel, check_in, check_out)
-        except BookingError:
-            pass
+    offers = []
+    if stay.check_in:
+        available_rooms = booking_service.rooms_free(hotel, stay.check_in, stay.check_out)
+        offers = booking_service.stay_options(
+            [hotel], stay.check_in, stay.check_out, stay.guests or 1, stay.rooms or 1).get(hotel.id, [])
 
     # Get room types for this hotel
     room_types = RoomType.query.filter_by(hotel_id=hotel_id, is_active=True).all()
@@ -1570,6 +1618,8 @@ def hotel_detail(hotel_id):
         is_saved = Wishlist.query.filter_by(user_id=current_user.id, hotel_id=hotel_id).first() is not None
 
     return render_template('hotel_detail.html', hotel=hotel, available_rooms=available_rooms,
+                           stay=stay, offers=offers,
+                           room_offers={offer.room_type.id: offer for offer in offers if offer.room_type},
                            room_types=room_types, reviews=reviews, is_saved=is_saved)
 
 @app.route('/book-room/<int:room_type_id>', methods=['GET', 'POST'])
@@ -1624,7 +1674,7 @@ def book_hotel(hotel_id):
         return redirect(url_for('hotels'))
     if booking_service.active_room_types(hotel):
         flash('Choose a room type to book this stay.', 'info')
-        return redirect(url_for('hotel_detail', hotel_id=hotel.id, _anchor='rooms'))
+        return redirect(url_for('hotel_detail', hotel_id=hotel.id, _anchor='room-types'))
 
     if request.method == 'POST':
         try:

@@ -111,6 +111,12 @@
                 submitLabel.textContent = details.submit;
                 secondary.hidden = mode === 'trip';
                 tripDefaults.forEach(input => { input.disabled = mode !== 'trip'; });
+                const stayFields = searchForm.querySelector('[data-stay-fields]');
+                if (stayFields) {
+                    stayFields.hidden = mode !== 'stays';
+                    stayFields.querySelectorAll('input').forEach(input => { input.disabled = mode !== 'stays'; });
+                }
+                searchForm.classList.toggle('has-stay-fields', mode === 'stays');
             };
             searchTabs.forEach((tab, index) => {
                 tab.addEventListener('click', () => selectMode(tab.dataset.homeSearchMode));

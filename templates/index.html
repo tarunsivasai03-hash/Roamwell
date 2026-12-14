@@ -13,10 +13,16 @@
                         <button class="home-search-tab" type="button" role="tab" id="home-tab-rentals" aria-selected="false" aria-controls="home-search-form" data-home-search-mode="rentals" tabindex="-1"><i class="fa-solid fa-car-side" aria-hidden="true"></i>{{ _('Car rentals') }}</button>
                         <button class="home-search-tab" type="button" role="tab" id="home-tab-trip" aria-selected="false" aria-controls="home-search-form" data-home-search-mode="trip" tabindex="-1"><i class="fa-solid fa-route" aria-hidden="true"></i>{{ _('Trip planner') }}</button>
                     </div>
-                    <form class="home-search-form" id="home-search-form" method="get" action="{{ url_for('hotels') }}" role="tabpanel" aria-labelledby="home-tab-stays" data-home-search-form data-stays-action="{{ url_for('hotels') }}" data-rentals-action="{{ url_for('vehicle_rentals') }}" data-trip-action="{{ url_for('itinerary_generator') }}">
+                    <form class="home-search-form has-stay-fields" id="home-search-form"method="get" action="{{ url_for('hotels') }}" role="tabpanel" aria-labelledby="home-tab-stays" data-home-search-form data-stays-action="{{ url_for('hotels') }}" data-rentals-action="{{ url_for('vehicle_rentals') }}" data-trip-action="{{ url_for('itinerary_generator') }}">
                         <span class="visually-hidden" data-search-eyebrow>{{ _('Find your next stay') }}</span><span class="visually-hidden" data-search-title>{{ _('Where to?') }}</span>
                         <div class="field"><label for="home-search" data-search-label>{{ _('City, area, or property') }}</label><div class="home-search-input"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input class="form-control" id="home-search" name="search" type="search" placeholder="{{ _('Try Jaipur or a hotel name') }}" autocomplete="off" required></div></div>
-                        <input type="hidden" name="days" value="3" data-trip-default disabled><input type="hidden" name="interest" value="culture" data-trip-default disabled>
+                        <div class="home-stay-fields" data-stay-fields>
+                            <div class="field"><label for="check_in">{{ _('Check-in') }}</label><input class="form-control" type="date" id="check_in" name="check_in" min="{{ today().isoformat() }}"></div>
+                            <div class="field"><label for="check_out">{{ _('Check-out') }}</label><input class="form-control" type="date" id="check_out" name="check_out" min="{{ today().isoformat() }}"></div>
+                            <div class="field"><label for="search_guests">{{ _('Guests') }}</label><input class="form-control" type="number" id="search_guests" name="guests" min="1" max="100" placeholder="{{ _('Any') }}"></div>
+                            <div class="field"><label for="search_rooms">{{ _('Rooms') }}</label><input class="form-control" type="number" id="search_rooms" name="rooms" min="1" max="20" placeholder="{{ _('Any') }}"></div>
+                        </div>
+                        <input type="hidden" name="days"value="3" data-trip-default disabled><input type="hidden" name="interest" value="culture" data-trip-default disabled>
                         <button class="button button-sun home-search-submit" type="submit"><span data-search-submit-label>{{ _('Search stays') }}</span></button>
                         <a class="home-rental-link" href="{{ url_for('vehicle_rentals') }}" data-search-secondary>{{ _('Browse all rentals') }}</a>
                     </form>

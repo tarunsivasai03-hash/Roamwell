@@ -160,7 +160,7 @@ class BookingTests(RoamwellTest):
 
     def test_property_with_room_types_is_booked_by_room(self):
         response = self.client('traveler').get(f"/book/{self.ids['typed']}")
-        self.assertIn('#rooms', response.location)
+        self.assertIn('#room-types', response.location)
 
     def test_property_without_room_types_is_also_pending(self):
         self.client('traveler').post(f"/book/{self.ids['plain']}", data=dict(
@@ -179,6 +179,67 @@ class BookingTests(RoamwellTest):
         self.stay(client, first=-30, last=-28)
         self.stay(client, first=0, last=200)
         self.assertEqual(self.count(Booking), 0)
+
+
+class SearchTests(RoamwellTest):
+    def search(self, path='/hotels', **query):
+        response = self.client().get(path, query_string=query)
+        self.assertEqual(response.status_code, 200)
+        return response.get_data(as_text=True)
+
+    def listed(self, **query):
+        page = self.search(**query)
+        return {name for name in ('typed', 'plain', 'hidden')
+                if f'class="stay-image" href="/hotel/{self.ids[name]}' in page}
+
+    def dates(self, first=0, last=3):
+        return dict(check_in=day(first).isoformat(), check_out=day(last).isoformat())
+
+    def fill_typed(self):
+        self.stay(self.client('traveler'), rooms=2, guests=4)
+
+    def test_full_stays_are_left_out_only_for_those_nights(self):
+        self.fill_typed()
+        self.assertEqual(self.listed(**self.dates(1, 2)), {'plain'})
+        self.assertEqual(self.listed(**self.dates(3, 5)), {'typed', 'plain'})  # starts as the others leave
+        self.assertEqual(self.listed(), {'typed', 'plain'})
+
+    def test_party_must_fit(self):
+        self.assertEqual(self.listed(guests=4), {'typed', 'plain'})
+        self.assertEqual(self.listed(guests=5), {'plain'})  # would need three doubles, there are two
+        self.assertEqual(self.listed(rooms=3), set())
+
+    def test_total_and_price_filter_use_the_offered_room(self):
+        page = self.search(guests=2, **self.dates())
+        self.assertIn('₹360 <small>for 3 nights', page)
+        self.assertIn('1 × Double', page)
+        self.assertIn(f"/hotel/{self.ids['typed']}?check_in={day(0).isoformat()}", page)
+        # The double costs 120 although the listing says from 100.
+        self.assertEqual(self.listed(max_price=110, **self.dates()), {'plain'})
+
+    def test_unusable_dates_explain_themselves(self):
+        for query, message in [(dict(check_in=day(0).isoformat()), 'Choose both'),
+                               (dict(check_in='2020-01-01', check_out='2020-01-03'), 'cannot be in the past'),
+                               (dict(check_in='soon', check_out='later'), 'YYYY-MM-DD')]:
+            page = self.search(**query)
+            self.assertIn(message, page)
+            self.assertIn('not filtered by date', page)
+        self.assertEqual(self.listed(check_in='soon', check_out='later'), {'typed', 'plain'})
+
+    def test_stay_page_shows_what_is_free_and_carries_the_search_on(self):
+        path = f"/hotel/{self.ids['typed']}"
+        page = self.search(path, guests=3, **self.dates())
+        self.assertIn('Book 2 rooms, ₹720', page)
+        self.assertIn(f"/book-room/{self.ids['room']}?check_in={day(0).isoformat()}", page)
+        self.fill_typed()
+        page = self.search(path, **self.dates())
+        self.assertIn('Not available for your search', page)
+        self.assertNotIn(f"/book-room/{self.ids['room']}", page)
+
+    def test_home_offers_the_fields(self):
+        page = self.search('/')
+        for name in ('check_in', 'check_out', 'guests', 'rooms'):
+            self.assertIn(f'name="{name}"', page)
 
 
 class StatusTests(RoamwellTest):

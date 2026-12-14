@@ -2,8 +2,10 @@
 
 Every booking starts as a pending request. Only the partner confirms or declines it.
 """
+import math
 import random
 import string
+from collections import namedtuple
 from datetime import date, datetime, timedelta
 
 from flask import url_for
@@ -67,19 +69,75 @@ def peak_units(spans, start, end):
 
 def rooms_free(hotel, start, end, room_type=None):
     """Rooms still available for every night of the stay."""
-    bookings = Booking.query.filter(
-        Booking.hotel_id == hotel.id,
+    bookings = _overlapping([hotel.id], start, end)
+    inactive = {r.id for r in RoomType.query.filter_by(hotel_id=hotel.id, is_active=False)}
+    return _rooms_left(hotel, bookings, inactive, start, end, room_type)
+
+
+def _overlapping(hotel_ids, start, end):
+    return Booking.query.filter(
+        Booking.hotel_id.in_(hotel_ids),
         Booking.status.in_(ACTIVE_STATUSES),
         Booking.check_in < end,
         Booking.check_out > start,
     ).all()
-    inactive = {r.id for r in RoomType.query.filter_by(hotel_id=hotel.id, is_active=False)}
+
+
+def _rooms_left(hotel, bookings, inactive, start, end, room_type=None):
+    """bookings holds this hotel's active bookings that overlap the dates."""
     spans = [(b.check_in, b.check_out, b.rooms) for b in bookings if b.room_type_id not in inactive]
     free = (hotel.total_rooms or 0) - peak_units(spans, start, end)
     if room_type is not None:
         typed = [(b.check_in, b.check_out, b.rooms) for b in bookings if b.room_type_id == room_type.id]
         free = min(free, (room_type.total_rooms or 0) - peak_units(typed, start, end))
     return max(0, free)
+
+
+class Offer(namedtuple('Offer', 'room_type rooms room_rate free')):
+    """One way a property can take a party. room_type is None for properties without room types."""
+
+    @property
+    def nightly(self):
+        return self.rooms * self.room_rate
+
+
+def stay_options(hotels, check_in=None, check_out=None, guests=1, rooms=1):
+    """{hotel id: offers that fit, cheapest first}. Without dates only capacity is checked.
+
+    A party is placed in rooms of one type; types are not mixed.
+    """
+    ids = [hotel.id for hotel in hotels]
+    if check_in and check_out:
+        start, end, bookings = check_in, check_out, _overlapping(ids, check_in, check_out)
+    else:
+        start, end, bookings = date.today(), date.today(), []
+    types, booked = {}, {}
+    for room_type in RoomType.query.filter(RoomType.hotel_id.in_(ids)):
+        types.setdefault(room_type.hotel_id, []).append(room_type)
+    for booking in bookings:
+        booked.setdefault(booking.hotel_id, []).append(booking)
+
+    options = {}
+    for hotel in hotels:
+        own = types.get(hotel.id, [])
+        inactive = {t.id for t in own if not t.is_active}
+        here = booked.get(hotel.id, [])
+        offers = []
+        if own:
+            for room_type in own:
+                if not room_type.is_active or not room_type.max_occupancy:
+                    continue
+                needed = max(rooms, math.ceil(guests / room_type.max_occupancy))
+                free = _rooms_left(hotel, here, inactive, start, end, room_type)
+                if free >= needed:
+                    offers.append(Offer(room_type, needed, room_type.price_per_night, free))
+        elif guests <= 20:
+            free = _rooms_left(hotel, here, inactive, start, end)
+            if free >= rooms:
+                offers.append(Offer(None, rooms, hotel.price_per_night, free))
+        if offers:
+            options[hotel.id] = sorted(offers, key=lambda offer: offer.nightly)
+    return options
 
 
 def vehicles_free(vehicle, start, end):

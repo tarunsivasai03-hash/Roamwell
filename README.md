@@ -7,6 +7,7 @@ Roamwell is a Flask travel platform for discovering stays and vehicle rentals, p
 ### Discover and book
 
 - Search and filter approved hotels and vehicle rentals.
+- Search stays by check-in, check-out, guests, and rooms. Only stays with space for every night are shown, with the total for your dates. A party is placed in rooms of one type; room types are not mixed. Vehicle rentals are not filtered by date.
 - Compare up to three options in the current browser.
 - View hotel, room type, rental company, and vehicle details.
 - Save hotels to an account wishlist.
