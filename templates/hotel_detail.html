@@ -5,7 +5,7 @@
     <nav aria-label="{{ _('Breadcrumb') }}" class="small-copy mb-3"><a href="{{ url_for('hotels') }}">{{ _('Stays') }}</a> <span aria-hidden="true">/</span> {{ hotel.city }}</nav>
     {% set parsed_images = hotel.images|from_json %}{% set image_path = parsed_images[0] if parsed_images else hotel.images %}
     <section class="detail-hero">
-        <div class="detail-photo">{% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" fetchpriority="high">{% else %}<span class="image-fallback"><i class="fa-solid fa-hotel" aria-hidden="true"></i></span>{% endif %}</div>
+        <div class="detail-photo">{% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" fetchpriority="high">{% else %}<img src="{{ url_for('static', filename=hotel_art(hotel)) }}" alt="" loading="lazy">{% endif %}</div>
         <div class="surface surface-pad detail-aside">
             <span class="eyebrow">{{ hotel.category or _('Stay') }} · {{ hotel.city }}</span>
             <h1 class="detail-title">{{ hotel.name }}</h1>

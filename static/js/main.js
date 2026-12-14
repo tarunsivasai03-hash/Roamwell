@@ -19,36 +19,6 @@
     }
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reducedMotion && 'IntersectionObserver' in window) {
-        const revealSelector = [
-            '.page-wrap > .page-intro', '.page-wrap > .workspace-head', '.page-wrap > .surface',
-            '.page-wrap > .section-block', '.page-wrap > .two-column > *', '.page-wrap > .three-column > *',
-            '.page-wrap > .listing-layout > *', '.page-wrap > .detail-hero > *', '.page-wrap .metric-grid > *',
-            '.page-wrap > .auth-layout > *', '.page-wrap > .tool-layout > *', '.page-wrap > .tool-page-hero',
-            '.page-wrap > .support-hero', '.page-wrap .card-grid > *', '.home-hero-copy',
-            '.home-hero-photo', '.home-search', '.home-content > section', '.home-entry-grid > *',
-            '.home-stay-grid > *', '.home-tool-grid > *', '.tool-directory-grid > *',
-            '.support-hero', '.support-card-grid > *', '.trip-day-card', '.faq-item'
-        ].join(',');
-        const revealTargets = Array.from(document.querySelectorAll(revealSelector)).filter(element => element.getClientRects().length);
-        const groupPositions = new Map();
-        revealTargets.forEach(element => {
-            const group = element.parentElement;
-            const position = groupPositions.get(group) || 0;
-            groupPositions.set(group, position + 1);
-            element.style.setProperty('--reveal-delay', `${Math.min(position, 4) * 65}ms`);
-            element.classList.add('motion-reveal');
-        });
-        if (revealTargets.length) {
-            document.documentElement.classList.add('has-scroll-reveal');
-            const observer = new IntersectionObserver(entries => entries.forEach(entry => {
-                if (!entry.isIntersecting) return;
-                entry.target.classList.add('is-visible');
-                observer.unobserve(entry.target);
-            }), { threshold: 0, rootMargin: '0px 0px -5% 0px' });
-            revealTargets.forEach(element => observer.observe(element));
-        }
-    }
 
     const addFormToken = form => {
         if (!(form instanceof HTMLFormElement) || safeMethods.has((form.method || 'GET').toUpperCase())) return;

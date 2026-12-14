@@ -25,7 +25,7 @@
                         {% set parsed_images = hotel.images|from_json %}{% set image_path = parsed_images[0] if parsed_images else hotel.images %}
                         <article class="stay-card">
                             <a class="stay-image" href="{{ url_for('hotel_detail', hotel_id=hotel.id) }}" aria-label="{{ _('View') }} {{ hotel.name }}">
-                                {% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" loading="lazy">{% else %}<span class="image-fallback"><i class="fa-solid fa-hotel" aria-hidden="true"></i></span>{% endif %}
+                                {% if image_path %}<img src="{{ image_path if image_path.startswith('http') else url_for('static', filename=image_path) }}" alt="{{ hotel.name }}" loading="lazy">{% else %}<img src="{{ url_for('static', filename=hotel_art(hotel)) }}" alt="" loading="lazy">{% endif %}
                                 {% if current_user.is_authenticated and current_user.role == 'user' %}<span class="card-floating"><form method="post" action="{{ url_for('remove_from_wishlist' if hotel.id in saved_hotel_ids else 'add_to_wishlist', hotel_id=hotel.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="save-button" type="submit" aria-label="{{ _('Remove saved stay') if hotel.id in saved_hotel_ids else _('Save stay') }}" aria-pressed="{{ 'true' if hotel.id in saved_hotel_ids else 'false' }}"><i class="fa-{{ 'solid' if hotel.id in saved_hotel_ids else 'regular' }} fa-heart" aria-hidden="true"></i></button></form></span>{% endif %}
                             </a>
                             <div class="stay-card-body">

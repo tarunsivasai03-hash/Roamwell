@@ -73,7 +73,7 @@ Food suggestions and destination guides are also available. AI-generated locatio
 
 Travel tool slugs are currency, weather, time-zone, distance, budget, packing, expenses, flights, documents, emergency, phrases, splitter, insurance, visa, and units. The phrases page redirects to /translator.
 
-The main application and route handlers are in app.py. SQLAlchemy models are in models.py. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Local sample hotel images are in static/samples/.
+The main application and route handlers are in app.py. SQLAlchemy models are in models.py. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
 
 ## Run locally
 

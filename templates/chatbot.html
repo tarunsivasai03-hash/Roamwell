@@ -38,7 +38,7 @@ class TourismChatbot {
     
     init() {
         this.bindEvents();
-        this.addMessage('bot', '{{ _("Hello! I\'m your Roamwell assistant. How can I help you today?") }}');
+        this.addMessage('bot', {{ _("Hello! I'm your Roamwell assistant. How can I help you today?")|tojson }});
     }
     
     bindEvents() {
@@ -160,14 +160,14 @@ class TourismChatbot {
     startHotelBooking() {
         this.currentStep = 'hotel_location';
         this.addMessage('user', '{{ _("Hotel Booking") }}');
-        this.addMessage('bot', '{{ _("Great! Let\'s find you the perfect hotel. Which city would you like to stay in?") }}');
+        this.addMessage('bot', {{ _("Great! Let's find you the perfect hotel. Which city would you like to stay in?")|tojson }});
         this.showInput();
     }
     
     startVehicleBooking() {
         this.currentStep = 'vehicle_location';
         this.addMessage('user', '{{ _("Vehicle Rental") }}');
-        this.addMessage('bot', '{{ _("Perfect! Let\'s find you the right vehicle. Which city would you like to rent from?") }}');
+        this.addMessage('bot', {{ _("Perfect! Let's find you the right vehicle. Which city would you like to rent from?")|tojson }});
         this.showInput();
     }
     

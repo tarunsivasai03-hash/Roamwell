@@ -288,13 +288,23 @@ def to_json_filter(obj):
     except (TypeError, ValueError):
         return '[]'
 
-@app.template_filter('tojson')
-def tojson_filter(obj):
-    """Convert Python object to JSON string (alias for to_json)"""
-    try:
-        return json.dumps(obj)
-    except (TypeError, ValueError):
-        return '[]'
+PLACE_ART = {
+    'hills': ('himachal', 'uttarakhand', 'kashmir', 'sikkim', 'manali', 'shimla', 'ooty', 'munnar', 'darjeeling'),
+    'water': ('kerala', 'kochi', 'alleppey', 'andaman'),
+    'palace': ('rajasthan', 'jaipur', 'udaipur', 'jodhpur', 'delhi', 'agra', 'hyderabad', 'mysuru'),
+    'beach': ('goa', 'mumbai', 'chennai', 'puducherry', 'pondicherry', 'gokarna'),
+}
+
+
+@app.template_global()
+def hotel_art(hotel):
+    """Drawing shown for a stay with no photo, chosen by its location where possible."""
+    for place in (hotel.city, hotel.state):
+        name = (place or '').lower()
+        for art, keywords in PLACE_ART.items():
+            if any(word in name for word in keywords):
+                return f'art/{art}.svg'
+    return f"art/{('water', 'palace', 'hills', 'beach')[hotel.id % 4]}.svg"
 
 @app.template_filter('format_currency')
 def format_currency_filter(amount):
