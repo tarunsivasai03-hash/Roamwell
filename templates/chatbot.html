@@ -211,6 +211,9 @@ class TourismChatbot {
                 case 'guest_count':
                     await this.handleGuestCount(message);
                     break;
+                case 'hotel_dates':
+                    this.handleHotelDates(message);
+                    break;
                 case 'hotel_confirmation':
                     await this.handleHotelConfirmation(message);
                     break;
@@ -341,17 +344,37 @@ class TourismChatbot {
         // Calculate required rooms based on room capacity
         const roomsNeeded = Math.ceil(guestCount / this.bookingData.selectedRoomType.max_occupancy);
         this.bookingData.roomsNeeded = roomsNeeded;
+        this.currentStep = 'hotel_dates';
         
-        // Calculate total amount
-        const totalAmount = roomsNeeded * this.bookingData.selectedRoomType.price_per_night;
-        this.bookingData.totalAmount = totalAmount;
+        this.addMessage('bot', '{{ _("Which dates? Enter check-in and check-out as YYYY-MM-DD, YYYY-MM-DD.") }}');
+    }
+    
+    parseDates(message) {
+        const dates = message.split(',').map(d => d.trim());
+        const valid = dates.length === 2 && dates.every(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)));
+        if (!valid || Date.parse(dates[1]) <= Date.parse(dates[0])) {
+            this.addMessage('bot', '{{ _("Please enter two dates as YYYY-MM-DD, YYYY-MM-DD, with the second after the first.") }}');
+            return null;
+        }
+        return { start: dates[0], end: dates[1], days: Math.round((Date.parse(dates[1]) - Date.parse(dates[0])) / 86400000) };
+    }
+    
+    handleHotelDates(message) {
+        const stay = this.parseDates(message);
+        if (!stay) return;
         
+        this.bookingData.checkIn = stay.start;
+        this.bookingData.checkOut = stay.end;
+        const { guestCount, roomsNeeded } = this.bookingData;
+        const totalAmount = stay.days * roomsNeeded * this.bookingData.selectedRoomType.price_per_night;
         this.currentStep = 'hotel_confirmation';
         
         const confirmationMessage = `
             <strong>{{ _("Booking Summary:") }}</strong><br><br>
             <strong>{{ _("Hotel:") }}</strong> ${escapeChatHtml(this.bookingData.selectedHotel.name)}<br>
             <strong>{{ _("Room Type:") }}</strong> ${escapeChatHtml(this.bookingData.selectedRoomType.name)}<br>
+            <strong>{{ _("Check-in:") }}</strong> ${escapeChatHtml(stay.start)}<br>
+            <strong>{{ _("Check-out:") }}</strong> ${escapeChatHtml(stay.end)}<br>
             <strong>{{ _("Guests:") }}</strong> ${guestCount}<br>
             <strong>{{ _("Rooms:") }}</strong> ${roomsNeeded}<br>
             <strong>{{ _("Price per night:") }}</strong> ₹${formatChatPrice(this.bookingData.selectedRoomType.price_per_night)}<br>
@@ -370,7 +393,8 @@ class TourismChatbot {
                 room_type_id: this.bookingData.selectedRoomType.id,
                 guests: this.bookingData.guestCount,
                 rooms: this.bookingData.roomsNeeded,
-                total_amount: this.bookingData.totalAmount
+                check_in: this.bookingData.checkIn,
+                check_out: this.bookingData.checkOut
             };
             
             const response = await fetch('/api/chatbot/create-hotel-booking', {
@@ -384,7 +408,7 @@ class TourismChatbot {
             const result = await response.json();
             
             if (result.success) {
-                this.addMessage('bot', `{{ _("🎉 Booking confirmed! Your booking reference is:") }} ${result.booking_reference}. {{ _("Thank you for choosing Roamwell!") }}`);
+                this.addMessage('bot', `{{ _("Booking request sent. It is pending until the property responds. Reference:") }} ${result.booking_reference}. {{ _("Thank you for choosing Roamwell!") }}`);
             } else {
                 this.addMessage('bot', `{{ _("Sorry, booking failed:") }} ${result.error}`);
             }
@@ -442,7 +466,7 @@ class TourismChatbot {
         this.bookingData.selectedVehicle = vehicle;
         this.currentStep = 'vehicle_dates';
         
-        this.addMessage('bot', `{{ _("Great choice!") }} ${vehicle.make} ${vehicle.model}. {{ _("Please provide your rental dates in the format:") }}<br><strong>{{ _("Pickup Date (YYYY-MM-DD)") }}</strong><br><strong>{{ _("Return Date (YYYY-MM-DD)") }}</strong><br><br>{{ _("Example:") }} 2024-01-15, 2024-01-18`);
+        this.addMessage('bot', `{{ _("Great choice!") }} ${escapeChatHtml(vehicle.make)} ${escapeChatHtml(vehicle.model)}. {{ _("Please provide your rental dates in the format:") }}<br><strong>{{ _("Pickup Date (YYYY-MM-DD)") }}</strong><br><strong>{{ _("Return Date (YYYY-MM-DD)") }}</strong><br><br>{{ _("Example:") }} 2027-01-15, 2027-01-18`, { html: true });
     }
     
     handleVehicleDates(message) {
@@ -471,11 +495,9 @@ class TourismChatbot {
         
         // Calculate rental days
         const rentalDays = Math.ceil((returnDate - pickupDate) / (1000 * 60 * 60 * 24));
-        this.bookingData.rentalDays = rentalDays;
         
-        // Calculate total amount
+        // Estimate only; the server calculates the saved amount
         const totalAmount = rentalDays * this.bookingData.selectedVehicle.price_per_day;
-        this.bookingData.totalAmount = totalAmount;
         
         this.currentStep = 'vehicle_confirmation';
         
@@ -498,10 +520,8 @@ class TourismChatbot {
             // Create booking
             const bookingData = {
                 vehicle_id: this.bookingData.selectedVehicle.id,
-                rental_company_id: this.bookingData.selectedVehicle.rental_company_id,
                 pickup_date: this.bookingData.pickupDate,
-                return_date: this.bookingData.returnDate,
-                total_amount: this.bookingData.totalAmount
+                return_date: this.bookingData.returnDate
             };
             
             const response = await fetch('/api/chatbot/create-vehicle-booking', {
@@ -515,7 +535,7 @@ class TourismChatbot {
             const result = await response.json();
             
             if (result.success) {
-                this.addMessage('bot', `{{ _("🎉 Rental confirmed! Your booking reference is:") }} ${result.booking_reference}. {{ _("Thank you for choosing Roamwell!") }}`);
+                this.addMessage('bot', `{{ _("Rental request sent. It is pending until the rental company responds. Reference:") }} ${result.booking_reference}. {{ _("Thank you for choosing Roamwell!") }}`);
             } else {
                 this.addMessage('bot', `{{ _("Sorry, rental failed:") }} ${result.error}`);
             }

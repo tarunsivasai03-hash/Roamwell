@@ -116,7 +116,7 @@ Set secrets in the process or hosting environment. Do not commit them to source 
 | BOOTSTRAP_KEY | Protects POST /api/bootstrap-superadmin when configured; send it with the X-Bootstrap-Key header or supported form field. |
 | OPENROUTESERVICE_API_KEY | Optional server-side address lookup on the vehicle booking form. |
 | GEMINI_API_KEY | Enables AI location guide generation through the google-genai package. |
-| VAPI_WEBHOOK_SECRET | Optional shared secret for /api/vapi/webhook. |
+| VAPI_WEBHOOK_SECRET | Required for voice booking. Without it, POST /api/vapi/webhook returns 503. Send it as X-VAPI-Secret or a Bearer token. |
 
 Currency and weather tools call their public providers from the browser and do not use these environment keys. Translation and speech use the installed provider libraries and may fail when those providers are unavailable.
 
@@ -127,6 +127,10 @@ Currency and weather tools call their public providers from the browser and do n
 - Run python init_db.py once against the intended database, then serve app:app with a production WSGI server such as Gunicorn.
 - Configure HTTPS at the hosting layer. Keep FLASK_DEBUG unset or set to 0.
 - Configure BOOTSTRAP_KEY before using the superadmin bootstrap endpoint in production.
+- Login, translation, speech, location guide, and complaint requests are rate limited per client address. Counts are kept in memory for each server process; behind a reverse proxy, configure the real client address or all visitors share one limit.
+- Image uploads must be JPG, PNG, GIF, or WebP, with a 5 MB request limit.
+- /test-gemini is restricted to the superadmin.
+- Run python init_db.py after upgrading to replace the old published password on an existing vapi_guest account.
 - No payment gateway is connected. The app does not charge cards, settle payments, or issue refunds.
 - A Gemini credential embedded in an earlier source version was removed. Rotate it in the provider console if it was ever active.
 

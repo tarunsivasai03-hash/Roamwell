@@ -16,6 +16,9 @@ import asyncio
 import base64
 import math
 import hmac
+import secrets
+from collections import deque
+from functools import wraps
 from urllib.parse import urlsplit, urlunsplit
 from typing import Dict, Optional
 from io import BytesIO
@@ -47,6 +50,7 @@ os.makedirs(app.instance_path, exist_ok=True)
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL') or ('sqlite:///' + os.path.join(app.instance_path, 'tourism.db'))
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['UPLOAD_FOLDER'] = 'static/uploads'
+app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024  # request size cap, mainly for image uploads
 app.config['OPENROUTESERVICE_API_KEY'] = os.environ.get('OPENROUTESERVICE_API_KEY')
 
 # Custom translation system
@@ -642,6 +646,79 @@ def generate_vehicle_booking_reference():
 def load_user(user_id):
     return User.query.get(int(user_id))
 
+_rate_hits = {}
+MAX_SPEECH_TEXT = 5000
+
+
+def rate_limit(name, limit, window):
+    """Allow `limit` POSTs per client address in `window` seconds (counted per server process)."""
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if request.method == 'POST':
+                now = time.monotonic()
+                if len(_rate_hits) > 10000:
+                    _rate_hits.clear()
+                hits = _rate_hits.setdefault((name, request.remote_addr), deque())
+                while hits and now - hits[0] >= window:
+                    hits.popleft()
+                if len(hits) >= limit:
+                    message = 'Too many requests. Please wait a few minutes and try again.'
+                    if request.path.startswith('/api/'):
+                        return jsonify({'ok': False, 'success': False, 'error': message}), 429
+                    flash(message, 'error')
+                    return redirect(request.path if request.endpoint != 'submit_complaint' else url_for('user_dashboard'))
+                hits.append(now)
+            return view(*args, **kwargs)
+        return wrapped
+    return decorator
+
+
+IMAGE_SIGNATURES = {
+    'jpg': (b'\xff\xd8\xff',),
+    'jpeg': (b'\xff\xd8\xff',),
+    'png': (b'\x89PNG\r\n\x1a\n',),
+    'gif': (b'GIF87a', b'GIF89a'),
+    'webp': (b'RIFF',),
+}
+
+
+def save_image(field, folder, prefix):
+    """Save an uploaded image under a generated name. Returns None if no file was sent."""
+    file = request.files.get(field)
+    if not file or not file.filename:
+        return None
+    extension = file.filename.rsplit('.', 1)[-1].lower()
+    header = file.stream.read(12)
+    file.stream.seek(0)
+    valid = header.startswith(IMAGE_SIGNATURES.get(extension, ()))
+    if extension == 'webp':
+        valid = valid and header[8:12] == b'WEBP'
+    if not valid:
+        raise ValueError('Upload a JPG, PNG, GIF, or WebP image.')
+    upload_dir = os.path.join(app.static_folder, 'uploads', folder)
+    os.makedirs(upload_dir, exist_ok=True)
+    filename = f"{prefix}_{secrets.token_hex(8)}.{extension}"
+    file.save(os.path.join(upload_dir, filename))
+    return f"uploads/{folder}/{filename}"
+
+
+def delete_upload(path, folder):
+    """Delete a previously uploaded file, only if it really is inside its upload folder."""
+    if not path:
+        return
+    base = os.path.realpath(os.path.join(app.static_folder, 'uploads', folder))
+    target = os.path.realpath(os.path.join(base, os.path.basename(path)))
+    if os.path.dirname(target) == base and os.path.isfile(target):
+        os.remove(target)
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    flash('That upload is too large. The limit is 5 MB.', 'error')
+    return redirect(request.path)
+
+
 # Routes
 TRAVEL_TOOL_CATALOG = [
     {'slug': 'currency', 'title': 'Currency converter', 'description': 'Convert with the latest published reference rate.', 'icon': 'fa-money-bill-transfer', 'category': 'Plan the numbers'},
@@ -824,6 +901,7 @@ def register():
     return render_template('register.html')
 
 @app.route('/login', methods=['GET', 'POST'])
+@rate_limit('login', 10, 300)
 def login():
     if request.method == 'POST':
         username_or_email = request.form['username'].strip()
@@ -946,19 +1024,11 @@ def complete_hotel_profile():
         total_rooms = 0  # Default rooms, actual count will be sum of all room types
         
         # Handle hotel image upload
-        hotel_image = None
-        if 'hotel_image' in request.files:
-            file = request.files['hotel_image']
-            if file and file.filename:
-                # Create uploads directory if it doesn't exist
-                upload_dir = os.path.join(app.static_folder, 'uploads', 'hotels')
-                os.makedirs(upload_dir, exist_ok=True)
-                
-                # Generate unique filename
-                filename = f"hotel_{int(time.time())}_{file.filename}"
-                file_path = os.path.join(upload_dir, filename)
-                file.save(file_path)
-                hotel_image = f"uploads/hotels/{filename}"
+        try:
+            hotel_image = save_image('hotel_image', 'hotels', 'hotel')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
         
         hotel = Hotel(
             name=name,
@@ -1046,6 +1116,12 @@ def edit_hotel_profile():
         return redirect(url_for('complete_hotel_profile'))
     
     if request.method == 'POST':
+        try:
+            new_image = save_image('hotel_image', 'hotels', 'hotel')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
+
         # Update hotel details
         hotel.name = request.form['name']
         hotel.description = request.form['description']
@@ -1061,19 +1137,8 @@ def edit_hotel_profile():
         amenities_list = request.form.getlist('amenities')
         hotel.amenities = json.dumps(amenities_list)
         
-        # Handle hotel image upload
-        if 'hotel_image' in request.files:
-            file = request.files['hotel_image']
-            if file and file.filename:
-                # Create uploads directory if it doesn't exist
-                upload_dir = os.path.join(app.static_folder, 'uploads', 'hotels')
-                os.makedirs(upload_dir, exist_ok=True)
-                
-                # Generate unique filename
-                filename = f"hotel_{int(time.time())}_{file.filename}"
-                file_path = os.path.join(upload_dir, filename)
-                file.save(file_path)
-                hotel.images = f"uploads/hotels/{filename}"
+        if new_image:
+            hotel.images = new_image
         
         db.session.commit()
         flash('Hotel profile updated successfully!', 'success')
@@ -2529,12 +2594,13 @@ def init_db():
             db.session.add(superadmin)
             db.session.commit()
 
+        # Nobody signs in as vapi_guest, so its password is random and never stored in source.
         vapi_guest = User.query.filter_by(username='vapi_guest').first()
         if not vapi_guest:
             vapi_guest = User(
                 username='vapi_guest',
                 email='vapi@tourism.local',
-                password_hash=generate_password_hash('vapi_voice_booking'),
+                password_hash=generate_password_hash(secrets.token_urlsafe(32)),
                 first_name='Voice',
                 last_name='Guest',
                 role='user',
@@ -2542,6 +2608,13 @@ def init_db():
             )
             db.session.add(vapi_guest)
             db.session.commit()
+        else:
+            # Replace the password that earlier versions published in the source.
+            old = 'vapi_voice_booking'
+            stored = vapi_guest.password_hash or ''
+            if stored == old or (stored.startswith(('scrypt:', 'pbkdf2:')) and check_password_hash(stored, old)):
+                vapi_guest.password_hash = generate_password_hash(secrets.token_urlsafe(32))
+                db.session.commit()
 
 # Vehicle Rental Routes
 @app.route('/vehicle-rentals')
@@ -2855,16 +2928,11 @@ def complete_vehicle_owner_profile():
         amenities = request.form.getlist('amenities')
         
         # Handle profile picture upload
-        profile_picture = None
-        if 'profile_picture' in request.files:
-            file = request.files['profile_picture']
-            if file and file.filename:
-                # Save the file
-                filename = f"company_{current_user.id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}"
-                file_path = os.path.join('static', 'uploads', 'companies', filename)
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
-                file.save(file_path)
-                profile_picture = f"uploads/companies/{filename}"
+        try:
+            profile_picture = save_image('profile_picture', 'companies', f'company_{current_user.id}')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
         
         # Create rental company
         rental = VehicleRental(
@@ -2928,6 +2996,12 @@ def edit_vehicle_rental_profile():
         return redirect(url_for('complete_vehicle_owner_profile'))
     
     if request.method == 'POST':
+        try:
+            new_picture = save_image('profile_picture', 'companies', f'company_{current_user.id}')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
+
         # Update rental company information
         rental.name = request.form['company_name']
         rental.description = request.form['description']
@@ -2943,50 +3017,14 @@ def edit_vehicle_rental_profile():
         amenities = request.form.getlist('amenities')
         rental.amenities = json.dumps(amenities) if amenities else None
         
-        # Handle profile picture upload
-        if 'profile_picture' in request.files:
-            file = request.files['profile_picture']
-            if file and file.filename:
-                print(f"Processing profile picture upload for rental {rental.id}")
-                print(f"Original filename: {file.filename}")
-                
-                # Create uploads directory if it doesn't exist
-                upload_dir = os.path.join('static', 'uploads', 'companies')
-                os.makedirs(upload_dir, exist_ok=True)
-                print(f"Upload directory: {upload_dir}")
-                
-                # Generate unique filename (matching complete profile format)
-                filename = f"company_{current_user.id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secure_filename(file.filename)}"
-                file_path = os.path.join(upload_dir, filename)
-                print(f"New file path: {file_path}")
-                
-                # Save the new file
-                file.save(file_path)
-                print(f"File saved successfully")
-                
-                # Delete old profile picture if exists
-                if rental.profile_picture:
-                    print(f"Deleting old profile picture: {rental.profile_picture}")
-                    # Handle both old format (just filename) and new format (full path)
-                    if rental.profile_picture.startswith('uploads/'):
-                        old_file_path = os.path.join('static', rental.profile_picture)
-                    else:
-                        old_file_path = os.path.join('static', 'uploads', 'companies', rental.profile_picture)
-                    
-                    print(f"Old file path: {old_file_path}")
-                    if os.path.exists(old_file_path):
-                        os.remove(old_file_path)
-                        print(f"Old file deleted successfully")
-                    else:
-                        print(f"Old file not found, skipping deletion")
-                
-                # Store the full path in database (matching complete profile format)
-                new_profile_path = f"uploads/companies/{filename}"
-                rental.profile_picture = new_profile_path
-                print(f"Updated profile_picture in database: {new_profile_path}")
+        old_picture = None
+        if new_picture:
+            old_picture = rental.profile_picture
+            rental.profile_picture = new_picture
         
         try:
             db.session.commit()
+            delete_upload(old_picture, 'companies')
             flash('Company profile updated successfully!', 'success')
             return redirect(url_for('vehicle_rental_profile'))
         except Exception as e:
@@ -3077,20 +3115,11 @@ def add_vehicle(rental_id):
         total_vehicles = int(request.form['total_vehicles'])
         
         # Handle vehicle image upload
-        vehicle_image = None
-        if 'vehicle_image' in request.files:
-            file = request.files['vehicle_image']
-            if file and file.filename:
-                # Create uploads directory if it doesn't exist
-                upload_dir = os.path.join('static', 'uploads', 'vehicles')
-                if not os.path.exists(upload_dir):
-                    os.makedirs(upload_dir)
-                
-                # Generate unique filename
-                filename = f"{rental_id}_{make}_{model}_{year}_{int(time.time())}.{file.filename.rsplit('.', 1)[1].lower()}"
-                file_path = os.path.join(upload_dir, filename)
-                file.save(file_path)
-                vehicle_image = f"uploads/vehicles/{filename}"
+        try:
+            vehicle_image = save_image('vehicle_image', 'vehicles', f'vehicle_{rental_id}')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
         
         # Create vehicle
         vehicle = Vehicle(
@@ -3185,6 +3214,12 @@ def edit_vehicle(vehicle_id):
         return redirect(url_for('view_vehicles'))
     
     if request.method == 'POST':
+        try:
+            new_image = save_image('vehicle_image', 'vehicles', f'vehicle_{rental.id}')
+        except ValueError as error:
+            flash(str(error), 'error')
+            return redirect(request.url)
+
         vehicle.make = request.form['make'].strip()
         vehicle.model = request.form['model'].strip()
         vehicle.year = int(request.form['year'])
@@ -3199,20 +3234,8 @@ def edit_vehicle(vehicle_id):
         vehicle.price_per_hour = float(request.form.get('price_per_hour', 0)) or None
         vehicle.total_vehicles = int(request.form['total_vehicles'])
         
-        # Handle vehicle image upload (optional update)
-        if 'vehicle_image' in request.files:
-            file = request.files['vehicle_image']
-            if file and file.filename:
-                # Create uploads directory if it doesn't exist
-                upload_dir = os.path.join('static', 'uploads', 'vehicles')
-                if not os.path.exists(upload_dir):
-                    os.makedirs(upload_dir)
-                
-                # Generate unique filename
-                filename = f"{vehicle.rental_company_id}_{vehicle.make}_{vehicle.model}_{vehicle.year}_{int(time.time())}.{file.filename.rsplit('.', 1)[1].lower()}"
-                file_path = os.path.join(upload_dir, filename)
-                file.save(file_path)
-                vehicle.images = json.dumps([f"uploads/vehicles/{filename}"])
+        if new_image:
+            vehicle.images = json.dumps([new_image])
         
         db.session.commit()
         flash('Vehicle updated successfully!', 'success')
@@ -3322,12 +3345,16 @@ def api_reverse_geocode():
 
 
 @app.route('/api/translate', methods=['POST'])
+@rate_limit('translate', 30, 60)
 def api_translate():
     """Translate text from source language to target language"""
     payload = request.get_json(force=True, silent=True) or {}
     text = payload.get("text", "")
     source = payload.get("source", "auto")
     target = payload.get("target", "en")
+
+    if len(str(text)) > MAX_SPEECH_TEXT:
+        return jsonify({"ok": False, "error": f"Text is limited to {MAX_SPEECH_TEXT} characters"}), 400
 
     # If source is "auto", let Google auto-detect by passing 'auto' directly
     if source == "auto":
@@ -3342,6 +3369,7 @@ def api_translate():
     })
 
 @app.route('/api/tts', methods=['POST'])
+@rate_limit('tts', 30, 60)
 def api_tts():
     """Convert text to speech"""
     payload = request.get_json(force=True, silent=True) or {}
@@ -3351,6 +3379,8 @@ def api_tts():
 
     if not text:
         return jsonify({"ok": False, "error": "Missing text"}), 400
+    if len(str(text)) > MAX_SPEECH_TEXT:
+        return jsonify({"ok": False, "error": f"Text is limited to {MAX_SPEECH_TEXT} characters"}), 400
 
     try:
         audio_bytes = synthesize_speech(text=text, lang_key=lang, voice=voice)
@@ -3360,6 +3390,7 @@ def api_tts():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 @app.route('/api/translate-tts', methods=['POST'])
+@rate_limit('translate-tts', 30, 60)
 def api_translate_tts():
     """Translate text and convert to speech"""
     payload = request.get_json(force=True, silent=True) or {}
@@ -3370,6 +3401,8 @@ def api_translate_tts():
 
     if not text:
         return jsonify({"ok": False, "error": "Missing text"}), 400
+    if len(str(text)) > MAX_SPEECH_TEXT:
+        return jsonify({"ok": False, "error": f"Text is limited to {MAX_SPEECH_TEXT} characters"}), 400
 
     try:
         translated = translate_text(text, source, target)
@@ -3437,6 +3470,7 @@ def api_food_recommendations():
     })
 
 @app.route('/location-blog', methods=['GET', 'POST'])
+@rate_limit('guide', 10, 600)
 def location_blog():
     """Location blog chatbot page"""
     if request.method == 'POST':
@@ -3466,6 +3500,7 @@ def location_blog():
     return render_template('location_blog.html')
 
 @app.route('/api/location-blog', methods=['POST'])
+@rate_limit('guide', 10, 600)
 def api_location_blog():
     """API endpoint for location blog generation"""
     payload = request.get_json(force=True, silent=True) or {}
@@ -3490,8 +3525,11 @@ def api_location_blog():
         return jsonify({"ok": False, "error": "The location guide service could not generate a guide. Try again later."}), 502
 
 @app.route('/test-gemini')
+@login_required
 def test_gemini():
     """Test route to verify Gemini API is working"""
+    if current_user.role != 'superadmin':
+        abort(403)
     if not gemini_client:
         return jsonify({'ok': False, 'error': 'Configure GEMINI_API_KEY and google-genai to enable location guides.'}), 503
     try:
@@ -3504,6 +3542,7 @@ def test_gemini():
 
 # Complaint Box Routes
 @app.route('/submit_complaint', methods=['POST'])
+@rate_limit('complaint', 5, 600)
 def submit_complaint():
     """Submit a new tourism complaint/feedback"""
     try:
@@ -3658,6 +3697,7 @@ def chatbot_get_hotels():
         
         # Search hotels by city or name
         hotels = Hotel.query.filter(
+            Hotel.is_approved.is_(True),
             db.or_(
                 Hotel.city.ilike(f'%{location}%'),
                 Hotel.name.ilike(f'%{location}%')
@@ -3695,7 +3735,8 @@ def chatbot_get_room_types():
         if not hotel_id:
             return jsonify({'success': False, 'error': 'Hotel ID is required'}), 400
         
-        room_types = RoomType.query.filter_by(hotel_id=hotel_id).all()
+        hotel = Hotel.query.filter_by(id=hotel_id, is_approved=True).first()
+        room_types = RoomType.query.filter_by(hotel_id=hotel_id, is_active=True).all() if hotel else []
         
         room_types_data = []
         for room_type in room_types:
@@ -3729,6 +3770,8 @@ def chatbot_get_vehicles():
         
         # Search vehicles by rental company city
         vehicles = Vehicle.query.join(VehicleRental).filter(
+            VehicleRental.is_approved.is_(True),
+            Vehicle.is_active.is_(True),
             db.or_(
                 VehicleRental.city.ilike(f'%{location}%'),
                 VehicleRental.name.ilike(f'%{location}%')
@@ -3761,111 +3804,136 @@ def chatbot_get_vehicles():
             'error': str(e)
         }), 500
 
+def chatbot_error(message, status=400):
+    return jsonify({'success': False, 'error': message}), status
+
+
+def parse_stay_dates(start, end):
+    """Parse YYYY-MM-DD strings; the range must start today or later and end after it starts."""
+    try:
+        first = datetime.strptime(str(start), '%Y-%m-%d').date()
+        last = datetime.strptime(str(end), '%Y-%m-%d').date()
+    except ValueError:
+        return None
+    if first < date.today() or last <= first:
+        return None
+    return first, last
+
+
 @app.route('/api/chatbot/create-hotel-booking', methods=['POST'])
 @login_required
 def chatbot_create_hotel_booking():
-    """Create hotel booking through chatbot"""
+    """Create a hotel booking request. Price and availability are decided here, not by the browser."""
+    if current_user.role != 'user':
+        return chatbot_error('Only users can make bookings', 403)
+
+    data = request.get_json(silent=True) or {}
     try:
-        if current_user.role != 'user':
-            return jsonify({'success': False, 'error': 'Only users can make bookings'}), 403
-        
-        data = request.get_json()
-        hotel_id = data.get('hotel_id')
-        room_type_id = data.get('room_type_id')
-        guests = data.get('guests')
-        rooms = data.get('rooms')
-        total_amount = data.get('total_amount')
-        
-        if not all([hotel_id, room_type_id, guests, rooms, total_amount]):
-            return jsonify({'success': False, 'error': 'Missing required fields'}), 400
-        
-        # Generate booking reference
-        booking_reference = f"HTL{datetime.now().strftime('%Y%m%d%H%M%S')}{current_user.id}"
-        
-        # Create booking
-        booking = Booking(
-            user_id=current_user.id,
-            hotel_id=hotel_id,
-            room_type_id=room_type_id,
-            check_in=datetime.now().date(),
-            check_out=datetime.now().date() + timedelta(days=1),
-            guests=guests,
-            rooms=rooms,
-            total_amount=total_amount,
-            status='pending',
-            booking_reference=booking_reference
-        )
-        
-        db.session.add(booking)
-        db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'booking_reference': booking_reference,
-            'booking_id': booking.id
-        })
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        hotel_id = int(data['hotel_id'])
+        room_type_id = int(data['room_type_id'])
+        guests = int(data['guests'])
+        rooms = int(data['rooms'])
+    except (KeyError, TypeError, ValueError):
+        return chatbot_error('Missing or invalid booking details')
+
+    dates = parse_stay_dates(data.get('check_in'), data.get('check_out'))
+    if not dates:
+        return chatbot_error('Choose a check-in date from today onwards and a later check-out date')
+    check_in, check_out = dates
+
+    room_type = RoomType.query.filter_by(id=room_type_id, hotel_id=hotel_id, is_active=True).first()
+    if not room_type or not room_type.hotel.is_approved:
+        return chatbot_error('That room is not available to book', 404)
+    if rooms < 1 or guests < 1 or guests > room_type.max_occupancy * rooms:
+        return chatbot_error(f'Each room holds up to {room_type.max_occupancy} guests')
+
+    overlapping = Booking.query.filter(
+        Booking.room_type_id == room_type.id,
+        Booking.status.in_(['pending', 'confirmed']),
+        Booking.check_in < check_out,
+        Booking.check_out > check_in
+    ).all()
+    available = max(0, (room_type.total_rooms or 0) - sum(b.rooms for b in overlapping))
+    if rooms > available:
+        return chatbot_error(f'Only {available} rooms available for those dates')
+
+    booking = Booking(
+        user_id=current_user.id,
+        hotel_id=room_type.hotel_id,
+        room_type_id=room_type.id,
+        check_in=check_in,
+        check_out=check_out,
+        guests=guests,
+        rooms=rooms,
+        total_amount=(check_out - check_in).days * rooms * room_type.price_per_night,
+        status='pending',
+        booking_reference=generate_booking_reference()
+    )
+    db.session.add(booking)
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'booking_reference': booking.booking_reference,
+        'booking_id': booking.id,
+        'total_amount': booking.total_amount
+    })
+
 
 @app.route('/api/chatbot/create-vehicle-booking', methods=['POST'])
 @login_required
 def chatbot_create_vehicle_booking():
-    """Create vehicle booking through chatbot"""
+    """Create a vehicle booking request. Price and availability are decided here, not by the browser."""
+    if current_user.role != 'user':
+        return chatbot_error('Only users can make bookings', 403)
+
+    data = request.get_json(silent=True) or {}
     try:
-        if current_user.role != 'user':
-            return jsonify({'success': False, 'error': 'Only users can make bookings'}), 403
-        
-        data = request.get_json()
-        vehicle_id = data.get('vehicle_id')
-        rental_company_id = data.get('rental_company_id')
-        pickup_date = data.get('pickup_date')
-        return_date = data.get('return_date')
-        total_amount = data.get('total_amount')
-        
-        if not all([vehicle_id, rental_company_id, pickup_date, return_date, total_amount]):
-            return jsonify({'success': False, 'error': 'Missing required fields'}), 400
-        
-        # Generate booking reference
-        booking_reference = f"VHC{datetime.now().strftime('%Y%m%d%H%M%S')}{current_user.id}"
-        
-        # Create booking
-        booking = VehicleBooking(
-            user_id=current_user.id,
-            rental_company_id=rental_company_id,
-            vehicle_id=vehicle_id,
-            pickup_date=datetime.strptime(pickup_date, '%Y-%m-%d').date(),
-            return_date=datetime.strptime(return_date, '%Y-%m-%d').date(),
-            pickup_time=datetime.strptime('10:00', '%H:%M').time(),
-            return_time=datetime.strptime('18:00', '%H:%M').time(),
-            pickup_location='Chatbot Booking',
-            return_location='Chatbot Booking',
-            drivers_license='CHATBOT_BOOKING',
-            drivers_license_expiry=datetime.now().date() + timedelta(days=365),
-            total_amount=total_amount,
-            status='pending',
-            booking_reference=booking_reference
-        )
-        
-        db.session.add(booking)
-        db.session.commit()
-        
-        return jsonify({
-            'success': True,
-            'booking_reference': booking_reference,
-            'booking_id': booking.id
-        })
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        vehicle_id = int(data['vehicle_id'])
+    except (KeyError, TypeError, ValueError):
+        return chatbot_error('Missing or invalid booking details')
+
+    dates = parse_stay_dates(data.get('pickup_date'), data.get('return_date'))
+    if not dates:
+        return chatbot_error('Choose a pickup date from today onwards and a later return date')
+    pickup_date, return_date = dates
+
+    vehicle = Vehicle.query.get(vehicle_id)
+    if not vehicle or not vehicle.is_active or not vehicle.rental_company.is_approved:
+        return chatbot_error('That vehicle is not available to book', 404)
+
+    overlapping = VehicleBooking.query.filter(
+        VehicleBooking.vehicle_id == vehicle.id,
+        VehicleBooking.status.in_(['pending', 'confirmed']),
+        VehicleBooking.pickup_date < return_date,
+        VehicleBooking.return_date > pickup_date
+    ).all()
+    if sum(b.quantity or 1 for b in overlapping) + 1 > (vehicle.total_vehicles or 0):
+        return chatbot_error('That vehicle is fully booked for those dates')
+
+    booking = VehicleBooking(
+        user_id=current_user.id,
+        rental_company_id=vehicle.rental_company_id,
+        vehicle_id=vehicle.id,
+        pickup_date=pickup_date,
+        return_date=return_date,
+        pickup_time=datetime.strptime('10:00', '%H:%M').time(),
+        return_time=datetime.strptime('18:00', '%H:%M').time(),
+        pickup_location='Chatbot Booking',
+        return_location='Chatbot Booking',
+        drivers_license='CHATBOT_BOOKING',
+        drivers_license_expiry=date.today() + timedelta(days=365),
+        total_amount=(return_date - pickup_date).days * vehicle.price_per_day,
+        status='pending',
+        booking_reference=generate_vehicle_booking_reference()
+    )
+    db.session.add(booking)
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'booking_reference': booking.booking_reference,
+        'booking_id': booking.id,
+        'total_amount': booking.total_amount
+    })
 
 
 # ----- VAPI webhook (watch/ESP32 -> VAPI -> this app). Bookings can be manual (website) or via voice (VAPI). -----
@@ -3874,13 +3942,10 @@ def vapi_health():
     """No auth, no DB. Use this to confirm the server is reachable."""
     return jsonify({'status': 'ok', 'message': 'VAPI endpoint reachable'})
 
-def _vapi_webhook_auth():
-    """Optional: require X-VAPI-Secret or Authorization header if VAPI_WEBHOOK_SECRET is set."""
-    secret = os.environ.get('VAPI_WEBHOOK_SECRET')
-    if not secret:
-        return True
-    auth = request.headers.get('X-VAPI-Secret') or request.headers.get('Authorization', '').replace('Bearer ', '')
-    return auth == secret
+def _vapi_webhook_auth(secret):
+    """Require the shared secret in X-VAPI-Secret or an Authorization bearer header."""
+    sent = request.headers.get('X-VAPI-Secret') or request.headers.get('Authorization', '').replace('Bearer ', '')
+    return hmac.compare_digest(sent.encode('utf-8'), secret.encode('utf-8'))
 
 @csrf.exempt
 @app.route('/api/vapi/webhook', methods=['GET', 'POST'])
@@ -3897,7 +3962,10 @@ def vapi_webhook():
             'actions': ['list_hotels', 'list_vehicles', 'create_hotel_booking', 'create_vehicle_booking', 'get_booking_status'],
             'example': {'action': 'list_hotels'}
         })
-    if not _vapi_webhook_auth():
+    secret = os.environ.get('VAPI_WEBHOOK_SECRET')
+    if not secret:
+        return jsonify({'success': False, 'message': 'Voice booking is disabled: VAPI_WEBHOOK_SECRET is not set.'}), 503
+    if not _vapi_webhook_auth(secret):
         return jsonify({'success': False, 'message': 'Unauthorized'}), 401
     try:
         raw = request.get_data(as_text=True) or '{}'
@@ -3929,7 +3997,7 @@ def vapi_webhook():
 def _vapi_list_hotels(data):
     try:
         city = (data.get('city') or '').strip()
-        query = Hotel.query
+        query = Hotel.query.filter(Hotel.is_approved.is_(True))
         if city:
             query = query.filter(Hotel.city.ilike(f'%{city}%'))
         hotels = query.order_by(Hotel.name).limit(20).all()
@@ -4041,7 +4109,7 @@ def _vapi_create_vehicle_booking(data):
     if not vehicle_id or not rental_company_id or not pickup_s or not return_s:
         return jsonify({'success': False, 'message': 'Missing vehicle_id, rental_company_id, pickup_date, or return_date'}), 400
     vehicle = Vehicle.query.get(vehicle_id)
-    if not vehicle or vehicle.rental_company_id != int(rental_company_id):
+    if not vehicle or not vehicle.is_active or vehicle.rental_company_id != int(rental_company_id):
         return jsonify({'success': False, 'message': 'Vehicle not found'}), 404
     if not vehicle.rental_company.is_approved:
         return jsonify({'success': False, 'message': 'Rental company not approved'}), 400
