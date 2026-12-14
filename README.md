@@ -12,7 +12,8 @@ Roamwell is a Flask travel platform for discovering stays and vehicle rentals, p
 - Save hotels to an account wishlist.
 - Check room or vehicle availability when booking.
 - Review bookings, cancel where allowed, and leave eligible reviews.
-- Hotel bookings use the app's current confirmation flow. Vehicle bookings are requests that remain pending until the rental partner responds.
+- Every booking, whether made on the website, in the chat assistant, or by voice, starts as a pending request. The property or rental company confirms or declines it.
+- Add a booking to your calendar with an .ics download.
 
 Roamwell does not process payments or issue refunds. Displayed totals are booking estimates; travelers arrange payment and refund terms with the property or rental company.
 
@@ -22,7 +23,14 @@ Roamwell does not process payments or issue refunds. Displayed totals are bookin
 - Adjust itinerary pace with Roam Rhythm, reorder stops, and save up to ten drafts on the current device.
 - Add hotel stays to a trip outline.
 - Create signed, read-only itinerary share links that expire after seven days. Anyone with a share link can view that itinerary, so do not include sensitive information.
-- Saved itinerary drafts and utility data stay in the browser. The account wishlist is stored in the app database.
+- Save up to twenty itineraries to your account and open them on any device.
+- Unsaved drafts and utility data stay in the browser. Saved itineraries and the wishlist are stored in the app database.
+
+### Notifications and account
+
+- In-app notifications tell partners about new requests and cancellations, and tell travelers when a request is confirmed, declined, or completed. Partners are also told when a listing is approved or rejected.
+- Account settings let you change your name, email, phone, and password. Changing the password signs out your other devices.
+- Roamwell does not send email or text messages.
 
 ### Traveler, partner, and admin workspaces
 
@@ -59,10 +67,12 @@ Food suggestions and destination guides are also available. AI-generated locatio
 | Area | Routes |
 | --- | --- |
 | Public information | /, /about, /contact, /help-center, /guides, /terms, /privacy |
-| Account | /register, /login, /logout |
+| Account | /register, /login, /logout, /account, /notifications |
 | Discovery | /hotels, /hotel/&lt;hotel_id&gt;, /vehicle-rentals, /vehicle-rental/&lt;rental_id&gt; |
 | Traveler | /user/dashboard, /manage-bookings, /manage-vehicle-bookings, /wishlist, /itinerary-generator |
 | Booking | /book/&lt;hotel_id&gt;, /book-room/&lt;room_type_id&gt;, /book-vehicle/&lt;vehicle_id&gt;, confirmations, availability, and cancellation routes |
+| Saved itineraries | /my-itineraries |
+| Calendar | /booking/&lt;booking_id&gt;/calendar.ics, /vehicle-booking/&lt;booking_id&gt;/calendar.ics |
 | Itinerary sharing | /itinerary/share (create a link), /itinerary/share/&lt;token&gt; (view a shared trip) |
 | Hotel partner | /complete-hotel-profile, /hotel/dashboard, /hotel/profile/view, /hotel/profile/edit, /hotel/room-types/&lt;hotel_id&gt; |
 | Rental partner | /complete-vehicle-owner-profile, /vehicle-rental-dashboard, /vehicle-rental-profile, /view-vehicles |
@@ -73,7 +83,7 @@ Food suggestions and destination guides are also available. AI-generated locatio
 
 Travel tool slugs are currency, weather, time-zone, distance, budget, packing, expenses, flights, documents, emergency, phrases, splitter, insurance, visa, and units. The phrases page redirects to /translator.
 
-The main application and route handlers are in app.py. SQLAlchemy models are in models.py. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
+Most route handlers are in app.py. Booking rules (availability, prices, status changes, notifications) are in booking_service.py. Account, notification, saved itinerary, and calendar routes are in features.py. Rate limits and password checks are in security.py, form checks in validation.py, and the itinerary format in trips.py. SQLAlchemy models are in models.py. Tests are in tests/. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
 
 ## Run locally
 
@@ -102,6 +112,16 @@ Open http://127.0.0.1:5000.
 If SUPERADMIN_PASSWORD is omitted in local development, database initialization creates the initial superadmin with the development password admin123. Set SUPERADMIN_PASSWORD before initializing a database you intend to share. Setting the variable later does not change a superadmin account that already exists; rotate that account's password before exposing the app.
 
 init_db.py creates missing tables and required service accounts. It does not migrate existing tables. Review the migration notes below before pointing newer code at an older database.
+
+### Upgrading an existing database
+
+This version adds the notification and saved_trip tables. Back up the database, then run python init_db.py before starting the server. Existing tables are not changed. Everyone who was signed in has to sign in once more.
+
+## Run the tests
+
+    python -m unittest discover tests
+
+The tests use a temporary database and upload folder, not your data.
 
 ## Configuration
 
@@ -144,12 +164,8 @@ Currency and weather tools call their public providers from the browser and do n
 
 ## Verification snapshot
 
-Review performed on 2026-12-08:
+Checked on 2026-12-14 with Python 3.11 and Flask 3.0, not the versions pinned above:
 
-- Inventoried 94 Flask route rules and smoke-checked 44 page URLs, including all 15 travel tools; no 404 or server errors were returned. Signed-out account and role pages redirected to sign-in as expected.
-- Compiled all 66 Jinja templates without errors.
-- Checked static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js with Node's syntax checker.
-- A broad feature-flow sweep passed 102 checks and exposed one stale hotel price/inventory summary after room-type changes. The summary synchronization was fixed and its add, edit, delete, search, and booking calculations were verified against an isolated in-memory database.
-- The browser could not reach the isolated preview server, so desktop and mobile visual review and live browser interaction checks remain unverified. Translation and speech provider responses were mocked; live provider behavior still needs review.
-
-These were review checks, not a maintained automated test suite.
+- The automated tests in tests/ cover booking rules and concurrency, status changes, permissions, the chat and voice channels, account changes, notifications, saved itineraries, calendar files, uploads, and page loading for each role.
+- The booking, notification, account, and itinerary pages were tried in a browser with sample data, at desktop and phone widths.
+- Email is not sent, live translation and speech providers were not exercised, and the concurrency check ran on SQLite only.

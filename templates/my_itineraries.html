@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state %}
+{% block title %}{{ _('My itineraries') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('My itineraries'), _('Trip outlines saved to your account, available on any device you sign in to.'), url_for('itinerary_generator'), _('Plan a new trip')) }}
+    {% if trips %}
+        <p class="small-copy">{{ trips|length }} {{ _('of') }} {{ limit }} {{ _('saved') }}</p>
+        <div class="card-grid card-grid-2">{% for trip, plan in trips %}
+            <article class="object-card">
+                <h2 class="stay-card-title">{{ trip.title }}</h2>
+                <p>{{ plan.pace_label }}. {{ _('Saved') }} {{ trip.created_at.strftime('%d %b %Y') }}.</p>
+                <p>{% for day in plan.days[:2] %}{% if day.activities %}{{ _('Day') }} {{ day.number }}: {{ day.activities[0] }}<br>{% endif %}{% endfor %}</p>
+                <div class="button-row">
+                    <form method="post" action="{{ url_for('features.open_itinerary', trip_id=trip.id) }}"><button class="button button-small" type="submit">{{ _('Open in planner') }}</button></form>
+                    <form method="post" action="{{ url_for('features.delete_itinerary', trip_id=trip.id) }}" data-confirm="{{ _('Delete this saved itinerary?') }}"><button class="button button-small button-quiet" type="submit">{{ _('Delete') }}</button></form>
+                </div>
+            </article>{% endfor %}
+        </div>
+    {% else %}{{ empty_state(_('No saved itineraries yet'), _('Build a trip outline, then choose Save to my account.'), url_for('itinerary_generator'), _('Open the trip planner'), 'fa-route') }}{% endif %}
+</div>
+{% endblock %}

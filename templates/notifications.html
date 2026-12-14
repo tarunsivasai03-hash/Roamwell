@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% from 'components.html' import page_header, empty_state %}
+{% block title %}{{ _('Notifications') }} — Roamwell{% endblock %}
+{% block content %}
+<div class="page-wrap">
+    {{ page_header('', _('Notifications'), _('Booking requests, replies, and listing updates.')) }}
+    {% if items %}
+        {% if unread_notifications %}<form method="post" action="{{ url_for('features.read_all_notifications') }}" class="form-actions mb-3"><button class="button button-small button-quiet" type="submit">{{ _('Mark all as read') }}</button></form>{% endif %}
+        <ul class="notice-list">{% for item in items %}
+            <li class="notice-item {% if not item.is_read %}is-unread{% endif %}">
+                <div><p>{{ item.message }}</p><time class="small-copy">{{ item.created_at.strftime('%d %b %Y, %H:%M') }} UTC</time></div>
+                <form method="post" action="{{ url_for('features.open_notification', notification_id=item.id) }}"><button class="button button-small {% if item.is_read %}button-quiet{% endif %}" type="submit">{{ _('Open') if item.link else _('Mark read') }}</button></form>
+            </li>{% endfor %}
+        </ul>
+    {% else %}{{ empty_state(_('Nothing new'), _('Updates about your bookings and listings will appear here.'), None, None, 'fa-bell') }}{% endif %}
+</div>
+{% endblock %}

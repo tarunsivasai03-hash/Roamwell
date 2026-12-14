@@ -9,16 +9,12 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from datetime import datetime, date, timedelta
 import json
 import os
-import random
-import string
 import time
 import asyncio
 import base64
 import math
 import hmac
 import secrets
-from collections import deque
-from functools import wraps
 from urllib.parse import urlsplit, urlunsplit
 from typing import Dict, Optional
 from io import BytesIO
@@ -33,7 +29,13 @@ try:
 except Exception:
     genai = None  # Optional until the maintained Google Gen AI SDK is installed.
 from models import db, User, Hotel, Booking, Admin, RoomType, RoomAvailability, Review, Wishlist, VehicleRental, Vehicle, VehicleBooking, VehicleReview, Complaint
-from sqlalchemy import or_, and_
+from sqlalchemy import case, or_
+import booking_service
+from booking_service import BookingError
+from features import features
+from security import rate_limit, verify_password_and_upgrade, _rate_hits
+from trips import TRIP_PACES, normalize_trip_plan
+from validation import FormError, form_number, form_text
 
 app = Flask(__name__)
 secret_key = os.environ.get('SECRET_KEY')
@@ -313,6 +315,11 @@ def format_currency_filter(amount):
         return f"₹{float(amount):.2f}"
     except (ValueError, TypeError):
         return "₹0.00"
+
+def server_error():
+    """Log the current exception and return a message that is safe to show."""
+    app.logger.exception('Request failed')
+    return 'Something went wrong. Please try again.'
 
 # Translation helper functions
 def get_lang_code(lang_key: str) -> str:
@@ -623,65 +630,24 @@ def safe_local_redirect(target, fallback):
         return fallback
     return target
 
-def verify_password_and_upgrade(user, submitted_password):
-    """Accept existing legacy passwords once, then store a Werkzeug hash."""
-    stored_password = user.password_hash or ''
-    if stored_password.startswith(('scrypt:', 'pbkdf2:')):
-        try:
-            return check_password_hash(stored_password, submitted_password)
-        except (TypeError, ValueError):
-            return False
-
-    if hmac.compare_digest(stored_password, submitted_password):
-        user.password_hash = generate_password_hash(submitted_password)
-        db.session.commit()
-        return True
-    return False
-
-def generate_booking_reference():
-    """Generate a unique booking reference"""
-    while True:
-        ref = 'BK' + ''.join(random.choices(string.digits, k=8))
-        if not Booking.query.filter_by(booking_reference=ref).first():
-            return ref
-
-def generate_vehicle_booking_reference():
-    """Generate a unique vehicle booking reference"""
-    while True:
-        ref = 'VB' + ''.join(random.choices(string.digits, k=8))
-        if not VehicleBooking.query.filter_by(booking_reference=ref).first():
-            return ref
-
 @login_manager.user_loader
-def load_user(user_id):
-    return User.query.get(int(user_id))
+def load_user(session_id):
+    user_id, _, mark = str(session_id).partition(':')
+    user = db.session.get(User, int(user_id)) if user_id.isdigit() else None
+    return user if user and mark == user.session_mark() else None
 
-_rate_hits = {}
+
+app.register_blueprint(features)
+app.jinja_env.globals.update(today=date.today)
+
+
+@app.errorhandler(FormError)
+def invalid_form(error):
+    db.session.rollback()
+    flash(str(error), 'error')
+    return redirect(request.path)
+
 MAX_SPEECH_TEXT = 5000
-
-
-def rate_limit(name, limit, window):
-    """Allow `limit` POSTs per client address in `window` seconds (counted per server process)."""
-    def decorator(view):
-        @wraps(view)
-        def wrapped(*args, **kwargs):
-            if request.method == 'POST':
-                now = time.monotonic()
-                if len(_rate_hits) > 10000:
-                    _rate_hits.clear()
-                hits = _rate_hits.setdefault((name, request.remote_addr), deque())
-                while hits and now - hits[0] >= window:
-                    hits.popleft()
-                if len(hits) >= limit:
-                    message = 'Too many requests. Please wait a few minutes and try again.'
-                    if request.path.startswith('/api/'):
-                        return jsonify({'ok': False, 'success': False, 'error': message}), 429
-                    flash(message, 'error')
-                    return redirect(request.path if request.endpoint != 'submit_complaint' else url_for('user_dashboard'))
-                hits.append(now)
-            return view(*args, **kwargs)
-        return wrapped
-    return decorator
 
 
 IMAGE_SIGNATURES = {
@@ -1197,11 +1163,11 @@ def add_room_type(hotel_id):
         return redirect(url_for('index'))
     
     if request.method == 'POST':
-        name = request.form['name'].strip()
-        description = request.form['description'].strip()
-        max_occupancy = int(request.form['max_occupancy'])
-        price_per_night = float(request.form['price_per_night'])
-        total_rooms = int(request.form['total_rooms'])
+        name = form_text('name', 'Room name', 100)
+        description = form_text('description', 'Description', 2000, required=False)
+        max_occupancy = form_number('max_occupancy', 'Guests per room', minimum=1, maximum=20)
+        price_per_night = form_number('price_per_night', 'Nightly rate', float, minimum=1, maximum=10_000_000)
+        total_rooms = form_number('total_rooms', 'Number of rooms', minimum=1, maximum=1000)
         amenities = request.form.getlist('amenities')
         
         # Create room type
@@ -1219,21 +1185,6 @@ def add_room_type(hotel_id):
         db.session.add(room_type)
         db.session.flush()
         sync_hotel_room_summary(hotel)
-        db.session.commit()
-        
-        # Initialize availability for next 365 days
-        from datetime import date, timedelta
-        start_date = date.today()
-        for i in range(365):
-            current_date = start_date + timedelta(days=i)
-            availability = RoomAvailability(
-                room_type_id=room_type.id,
-                date=current_date,
-                available_rooms=total_rooms,
-                booked_rooms=0
-            )
-            db.session.add(availability)
-        
         db.session.commit()
         
         flash('Room type added successfully!', 'success')
@@ -1254,11 +1205,11 @@ def edit_room_type(room_type_id):
         return redirect(url_for('index'))
     
     if request.method == 'POST':
-        room_type.name = request.form['name'].strip()
-        room_type.description = request.form['description'].strip()
-        room_type.max_occupancy = int(request.form['max_occupancy'])
-        room_type.price_per_night = float(request.form['price_per_night'])
-        room_type.total_rooms = int(request.form['total_rooms'])
+        room_type.name = form_text('name', 'Room name', 100)
+        room_type.description = form_text('description', 'Description', 2000, required=False)
+        room_type.max_occupancy = form_number('max_occupancy', 'Guests per room', minimum=1, maximum=20)
+        room_type.price_per_night = form_number('price_per_night', 'Nightly rate', float, minimum=1, maximum=10_000_000)
+        room_type.total_rooms = form_number('total_rooms', 'Number of rooms', minimum=0, maximum=1000)
         room_type.amenities = json.dumps(request.form.getlist('amenities'))
         sync_hotel_room_summary(hotel)
         db.session.commit()
@@ -1292,73 +1243,43 @@ def delete_room_type(room_type_id):
     flash('Room type deleted successfully!', 'success')
     return redirect(url_for('manage_room_types', hotel_id=hotel.id))
 
+def partner_decision(booking, owner_id, role, action, dashboard, done):
+    """Shared handling for accept, decline and complete buttons."""
+    if current_user.role != role or owner_id != current_user.id:
+        flash('Access denied!', 'error')
+        return redirect(url_for('index'))
+    if request.method == 'GET':
+        flash('Use the booking action button to confirm this change.', 'info')
+        return redirect(url_for(dashboard))
+    try:
+        booking_service.change_status(booking, action)
+        flash(done, 'success')
+    except BookingError as error:
+        flash(error.message, 'warning')
+    return redirect(url_for(dashboard))
+
+
+def stay_decision(booking_id, action, done):
+    booking = Booking.query.get_or_404(booking_id)
+    return partner_decision(booking, booking.hotel.owner_id, 'hotel', action, 'hotel_dashboard', done)
+
+
 @app.route('/hotel/booking/<int:booking_id>/accept', methods=['GET', 'POST'])
 @login_required
 def accept_booking(booking_id):
-    """Accept a booking"""
-    booking = Booking.query.get_or_404(booking_id)
-    hotel = booking.hotel
-    
-    # Check if user owns this hotel
-    if current_user.role != 'hotel' or hotel.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
+    return stay_decision(booking_id, 'accept', 'Booking accepted successfully!')
 
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('hotel_dashboard'))
-    
-    booking.status = 'confirmed'
-    # There is no payment processor in this app; accepting confirms the reservation only.
-    booking.payment_status = 'pending'
-    db.session.commit()
-    
-    flash('Booking accepted successfully!', 'success')
-    return redirect(url_for('hotel_dashboard'))
 
 @app.route('/hotel/booking/<int:booking_id>/reject', methods=['GET', 'POST'])
 @login_required
 def reject_booking(booking_id):
-    """Reject a booking"""
-    booking = Booking.query.get_or_404(booking_id)
-    hotel = booking.hotel
-    
-    # Check if user owns this hotel
-    if current_user.role != 'hotel' or hotel.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
+    return stay_decision(booking_id, 'decline', 'Booking declined.')
 
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('hotel_dashboard'))
-    
-    booking.status = 'cancelled'
-    db.session.commit()
-    
-    flash('Booking rejected successfully!', 'success')
-    return redirect(url_for('hotel_dashboard'))
 
 @app.route('/hotel/booking/<int:booking_id>/complete', methods=['GET', 'POST'])
 @login_required
 def complete_booking(booking_id):
-    """Mark booking as completed"""
-    booking = Booking.query.get_or_404(booking_id)
-    hotel = booking.hotel
-    
-    # Check if user owns this hotel
-    if current_user.role != 'hotel' or hotel.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
-
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('hotel_dashboard'))
-    
-    booking.status = 'completed'
-    db.session.commit()
-    
-    flash('Booking marked as completed!', 'success')
-    return redirect(url_for('hotel_dashboard'))
+    return stay_decision(booking_id, 'complete', 'Booking marked as completed!')
 
 @app.route('/superadmin/dashboard')
 @login_required
@@ -1409,6 +1330,7 @@ def approve_hotel(hotel_id):
     
     hotel = Hotel.query.get_or_404(hotel_id)
     hotel.is_approved = True
+    booking_service.notify(hotel.owner_id, f'{hotel.name} was approved and is now listed.', url_for('hotel_dashboard'))
     db.session.commit()
     
     flash(f'Hotel "{hotel.name}" has been approved!', 'success')
@@ -1426,6 +1348,11 @@ def reject_hotel(hotel_id):
         return redirect(url_for('superadmin_dashboard'))
     
     hotel = Hotel.query.get_or_404(hotel_id)
+    if hotel.is_approved or hotel.bookings:
+        flash('Only pending listings without bookings can be rejected.', 'error')
+        return redirect(url_for('superadmin_dashboard'))
+    booking_service.notify(hotel.owner_id, f'{hotel.name} was not approved and has been removed.')
+    Wishlist.query.filter_by(hotel_id=hotel.id).delete()
     db.session.delete(hotel)
     db.session.commit()
     
@@ -1445,6 +1372,8 @@ def approve_vehicle_rental(rental_id):
     
     rental = VehicleRental.query.get_or_404(rental_id)
     rental.is_approved = True
+    booking_service.notify(rental.owner_id, f'{rental.name} was approved and is now listed.',
+                           url_for('vehicle_rental_dashboard'))
     db.session.commit()
     
     flash(f'Vehicle Rental Company "{rental.name}" has been approved!', 'success')
@@ -1462,6 +1391,12 @@ def reject_vehicle_rental(rental_id):
         return redirect(url_for('superadmin_dashboard'))
     
     rental = VehicleRental.query.get_or_404(rental_id)
+    if rental.is_approved or rental.bookings:
+        flash('Only pending listings without bookings can be rejected.', 'error')
+        return redirect(url_for('superadmin_dashboard'))
+    booking_service.notify(rental.owner_id, f'{rental.name} was not approved and has been removed.')
+    for vehicle in rental.vehicles:
+        db.session.delete(vehicle)
     db.session.delete(rental)
     db.session.commit()
     
@@ -1615,34 +1550,15 @@ def hotel_detail(hotel_id):
     check_in_str = request.args.get('check_in')
     check_out_str = request.args.get('check_out')
     
-    # Calculate available rooms based on date range or use total available
-    available_rooms = hotel.available_rooms or 0  # Default to total available
-    
+    # Rooms free for the requested dates, otherwise the listed inventory
+    available_rooms = hotel.available_rooms or 0
     if check_in_str and check_out_str:
         try:
-            check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
-            check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
-            
-            # Calculate rooms booked during this period
-            overlapping_bookings = Booking.query.filter(
-                Booking.hotel_id == hotel_id,
-                Booking.status.in_(['pending', 'confirmed']),
-                Booking.check_in < check_out,
-                Booking.check_out > check_in
-            ).all()
-            
-            # Calculate total rooms booked during this period
-            total_booked = sum(booking.rooms for booking in overlapping_bookings)
-            available_rooms = max(0, hotel.total_rooms - total_booked)
-            
-        except ValueError:
-            # Invalid date format, use default
+            check_in, check_out = booking_service.parse_date_range(check_in_str, check_out_str)
+            available_rooms = booking_service.rooms_free(hotel, check_in, check_out)
+        except BookingError:
             pass
-    
-    # Ensure available_rooms is never None
-    if available_rooms is None:
-        available_rooms = hotel.total_rooms
-    
+
     # Get room types for this hotel
     room_types = RoomType.query.filter_by(hotel_id=hotel_id, is_active=True).all()
     
@@ -1659,189 +1575,73 @@ def hotel_detail(hotel_id):
 @app.route('/book-room/<int:room_type_id>', methods=['GET', 'POST'])
 @login_required
 def book_room_type(room_type_id):
-    """Book a specific room type"""
+    """Request a specific room type"""
     if current_user.role != 'user':
         flash('Only regular users can book rooms!', 'error')
         return redirect(url_for('index'))
-    
+
     room_type = RoomType.query.get_or_404(room_type_id)
     hotel = room_type.hotel
-    
-    if not hotel.is_approved:
-        flash('Hotel not available for booking!', 'error')
+    if not hotel.is_approved or not room_type.is_active:
+        flash('That room is not available to book.', 'error')
         return redirect(url_for('hotels'))
-    
+
     if request.method == 'POST':
         try:
-            check_in_str = request.form['check_in']
-            check_out_str = request.form['check_out']
-            rooms = int(request.form['rooms'])
-            guests = int(request.form['guests'])
-        except (KeyError, TypeError, ValueError):
-            flash('Enter valid dates, room count, and guest count.', 'error')
+            check_in, check_out = booking_service.parse_date_range(
+                request.form.get('check_in', ''), request.form.get('check_out', ''))
+            booking = booking_service.book_stay(
+                current_user, hotel, check_in, check_out,
+                form_number('rooms', 'Rooms', minimum=1, maximum=1000),
+                form_number('guests', 'Guests', minimum=1, maximum=1000),
+                room_type=room_type,
+                special_requests=form_text('special_requests', 'Special requests', 1000, required=False))
+        except BookingError as error:
+            flash(error.message, 'error')
             return redirect(url_for('book_room_type', room_type_id=room_type_id))
-        special_requests = request.form.get('special_requests', '').strip()
-        
-        try:
-            check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
-            check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
-        except ValueError:
-            flash('Invalid date format!', 'error')
-            return redirect(url_for('book_room_type', room_type_id=room_type_id))
-        
-        if check_in >= check_out:
-            flash('Check-out date must be after check-in date!', 'error')
-            return redirect(url_for('book_room_type', room_type_id=room_type_id))
-        
-        if check_in < date.today():
-            flash('Check-in date cannot be in the past!', 'error')
-            return redirect(url_for('book_room_type', room_type_id=room_type_id))
-
-        if rooms < 1 or guests < 1 or guests > room_type.max_occupancy * rooms:
-            flash(f'Choose at least one room and no more than {room_type.max_occupancy} guests per room.', 'error')
-            return redirect(url_for('book_room_type', room_type_id=room_type_id))
-        
-        # Check availability for the selected dates
-        nights = (check_out - check_in).days
-        total_amount = nights * rooms * room_type.price_per_night
-        
-        # Check if enough rooms are available
-        overlapping_bookings = Booking.query.filter(
-            Booking.room_type_id == room_type_id,
-            Booking.status.in_(['pending', 'confirmed']),
-            Booking.check_in < check_out,
-            Booking.check_out > check_in
-        ).all()
-        
-        total_booked = sum(booking.rooms for booking in overlapping_bookings)
-        total_rooms = room_type.total_rooms or 0
-        available_rooms = max(0, total_rooms - total_booked)
-        
-        if rooms > available_rooms:
-            flash(f'Only {available_rooms} rooms available for the selected dates!', 'error')
-            return redirect(url_for('book_room_type', room_type_id=room_type_id))
-        
-        # Create booking
-        booking = Booking(
-            user_id=current_user.id,
-            hotel_id=hotel.id,
-            room_type_id=room_type_id,
-            check_in=check_in,
-            check_out=check_out,
-            rooms=rooms,
-            guests=guests,
-            total_amount=total_amount,
-            status='pending',
-            payment_status='pending',
-            special_requests=special_requests,
-            booking_reference=generate_booking_reference()
-        )
-        
-        db.session.add(booking)
-        db.session.commit()
-        
-        flash('Booking created successfully! Please complete payment to confirm your reservation.', 'success')
+        flash('Booking request sent. The property will confirm or decline it.', 'success')
         return redirect(url_for('booking_confirmation', booking_id=booking.id))
-    
-    # GET request - show booking form
-    check_in = request.args.get('check_in')
-    check_out = request.args.get('check_out')
-    rooms = request.args.get('rooms', '1')
-    guests = request.args.get('guests', '2')
-    
-    return render_template('book_room_type.html', 
-                         room_type=room_type, 
-                         hotel=hotel,
-                         check_in=check_in,
-                         check_out=check_out,
-                         rooms=rooms,
-                         guests=guests)
+
+    return render_template('book_room_type.html',
+                           room_type=room_type,
+                           hotel=hotel,
+                           check_in=request.args.get('check_in'),
+                           check_out=request.args.get('check_out'),
+                           rooms=request.args.get('rooms', '1'),
+                           guests=request.args.get('guests', '2'))
 
 @app.route('/book/<int:hotel_id>', methods=['GET', 'POST'])
 @login_required
 def book_hotel(hotel_id):
+    """Request a stay at a property that has no separate room types"""
     if current_user.role != 'user':
         flash('Only users can book hotels!', 'error')
         return redirect(url_for('index'))
-    
+
     hotel = Hotel.query.get_or_404(hotel_id)
     if not hotel.is_approved:
         flash('Hotel not available for booking!', 'error')
         return redirect(url_for('hotels'))
-    
+    if booking_service.active_room_types(hotel):
+        flash('Choose a room type to book this stay.', 'info')
+        return redirect(url_for('hotel_detail', hotel_id=hotel.id, _anchor='rooms'))
+
     if request.method == 'POST':
         try:
-            check_in = datetime.strptime(request.form['check_in'], '%Y-%m-%d').date()
-            check_out = datetime.strptime(request.form['check_out'], '%Y-%m-%d').date()
-            rooms = int(request.form['rooms'])
-            guests = int(request.form['guests'])
-        except (KeyError, TypeError, ValueError):
-            flash('Enter valid dates, room count, and guest count.', 'error')
+            check_in, check_out = booking_service.parse_date_range(
+                request.form.get('check_in', ''), request.form.get('check_out', ''))
+            booking = booking_service.book_stay(
+                current_user, hotel, check_in, check_out,
+                form_number('rooms', 'Rooms', minimum=1, maximum=1000),
+                form_number('guests', 'Guests', minimum=1, maximum=1000),
+                special_requests=form_text('special_requests', 'Special requests', 1000, required=False))
+        except BookingError as error:
+            flash(error.message, 'error')
             return render_template('book_hotel.html', hotel=hotel, available_rooms=hotel.available_rooms or 0)
-        special_requests = request.form.get('special_requests', '').strip()
-        
-        # Validate dates
-        if check_in >= check_out:
-            flash('Check-out date must be after check-in date!', 'error')
-            available_rooms = hotel.available_rooms or 0 or 0
-            return render_template('book_hotel.html', hotel=hotel, available_rooms=available_rooms)
-        
-        if check_in < date.today():
-            flash('Check-in date cannot be in the past!', 'error')
-            available_rooms = hotel.available_rooms or 0 or 0
-            return render_template('book_hotel.html', hotel=hotel, available_rooms=available_rooms)
-
-        if rooms < 1 or guests < 1 or guests > 20:
-            flash('Choose at least one room and between 1 and 20 guests.', 'error')
-            return render_template('book_hotel.html', hotel=hotel, available_rooms=hotel.available_rooms or 0)
-        
-        # Check room availability for the specific date range
-        overlapping_bookings = Booking.query.filter(
-            Booking.hotel_id == hotel_id,
-            Booking.status.in_(['pending', 'confirmed']),
-            Booking.check_in < check_out,
-            Booking.check_out > check_in
-        ).all()
-        
-        total_booked = sum(booking.rooms for booking in overlapping_bookings)
-        total_rooms = hotel.total_rooms or 0
-        available_rooms = max(0, total_rooms - total_booked)
-        
-        if rooms > available_rooms:
-            flash(f'Only {available_rooms} rooms available for the selected dates!', 'error')
-            return render_template('book_hotel.html', hotel=hotel, available_rooms=available_rooms)
-        
-        # Calculate total amount
-        nights = (check_out - check_in).days
-        total_amount = nights * rooms * hotel.price_per_night
-        
-        # Generate booking reference
-        booking_ref = generate_booking_reference()
-        
-        # Create booking
-        booking = Booking(
-            user_id=current_user.id,
-            hotel_id=hotel.id,
-            check_in=check_in,
-            check_out=check_out,
-            rooms=rooms,
-            guests=guests,
-            total_amount=total_amount,
-            special_requests=special_requests,
-            booking_reference=booking_ref,
-            status='confirmed',  # Auto-confirm for demo
-            payment_status='pending'  # This app does not collect online payments.
-        )
-        
-        db.session.add(booking)
-        db.session.commit()
-        
-        flash(f'Booking successful! Your booking reference is: {booking_ref}', 'success')
+        flash(f'Booking request sent. Your reference is {booking.booking_reference}.', 'success')
         return redirect(url_for('booking_confirmation', booking_id=booking.id))
-    
-    # Calculate current available rooms for display
-    available_rooms = hotel.available_rooms or 0
-    return render_template('book_hotel.html', hotel=hotel, available_rooms=available_rooms)
+
+    return render_template('book_hotel.html', hotel=hotel, available_rooms=hotel.available_rooms or 0)
 
 @app.route('/booking/confirmation/<int:booking_id>')
 @login_required
@@ -1946,59 +1746,6 @@ def clear_trip_stays():
     session['trip_stay_ids'] = []
     flash('Saved stays cleared from your trip.', 'success')
     return redirect(url_for('itinerary_generator'))
-
-
-TRIP_PACES = {
-    'slow': {
-        'label': 'Relaxed rhythm',
-        'note': 'Two anchor ideas per day leave generous room for breaks and spontaneous detours.',
-    },
-    'balanced': {
-        'label': 'Balanced rhythm',
-        'note': 'Three anchor ideas give each day shape. Keep travel and meal time between stops.',
-    },
-    'full': {
-        'label': 'Full days',
-        'note': 'Three anchors plus one optional idea. Skip the extra if the day feels full.',
-    },
-}
-
-
-def normalize_trip_plan(value):
-    """Keep session and shared plans small, plain-text, and backward compatible."""
-    if not isinstance(value, dict):
-        return None
-    destination = str(value.get('destination', '')).strip()[:100]
-    raw_days = value.get('days')
-    if not destination or not isinstance(raw_days, list) or not raw_days:
-        return None
-    interest = value.get('interest') if value.get('interest') in {'culture', 'outdoors', 'food', 'slow'} else 'culture'
-    pace = value.get('pace') if value.get('pace') in TRIP_PACES else 'balanced'
-    days = []
-    for index, raw_day in enumerate(raw_days[:7]):
-        if not isinstance(raw_day, dict):
-            continue
-        raw_activities = raw_day.get('activities', [])
-        if not isinstance(raw_activities, (list, tuple)):
-            raw_activities = []
-        activities = []
-        for activity in raw_activities[:4]:
-            if isinstance(activity, dict):
-                activity = activity.get('text', '')
-            text = str(activity).strip()[:100]
-            if text:
-                activities.append(text)
-        days.append({'number': index + 1, 'activities': activities})
-    if not days:
-        return None
-    return {
-        'destination': destination,
-        'interest': interest,
-        'pace': pace,
-        'pace_label': TRIP_PACES[pace]['label'],
-        'pace_note': TRIP_PACES[pace]['note'],
-        'days': days,
-    }
 
 
 @app.route('/itinerary-generator', methods=['GET', 'POST'])
@@ -2167,212 +1914,111 @@ def shared_itinerary(token):
     return render_template('shared_itinerary.html', plan=plan)
 
 
+def requested_range(start_name, end_name):
+    start, end = request.args.get(start_name), request.args.get(end_name)
+    if not start or not end:
+        raise BookingError('Both dates are required.')
+    return booking_service.parse_date_range(start, end)
+
+
+def each_day(start, end):
+    for offset in range((end - start).days):
+        day = start + timedelta(days=offset)
+        yield day, day + timedelta(days=1)
+
+
+@app.errorhandler(BookingError)
+def booking_rule_broken(error):
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': error.message}), error.status
+    flash(error.message, 'error')
+    return redirect(safe_local_redirect(request.referrer, url_for('dashboard')))
+
+
 @app.route('/api/room-availability/<int:hotel_id>')
 def check_room_availability(hotel_id):
-    """API endpoint to check room availability for specific dates"""
-    check_in_str = request.args.get('check_in')
-    check_out_str = request.args.get('check_out')
-    
-    if not check_in_str or not check_out_str:
-        return jsonify({'error': 'Check-in and check-out dates are required'}), 400
-    
-    try:
-        check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
-        check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
-        
-        hotel = Hotel.query.get_or_404(hotel_id)
-        
-        # Calculate rooms booked during this period
-        overlapping_bookings = Booking.query.filter(
-            Booking.hotel_id == hotel_id,
-            Booking.status.in_(['pending', 'confirmed']),
-            Booking.check_in < check_out,
-            Booking.check_out > check_in
-        ).all()
-        
-        # Calculate total rooms booked during this period
-        total_booked = sum(booking.rooms for booking in overlapping_bookings)
-        available_rooms = max(0, hotel.total_rooms - total_booked)
-        
-        return jsonify({
-            'available_rooms': available_rooms,
-            'total_rooms': hotel.total_rooms,
-            'booked_rooms': total_booked
-        })
-        
-    except ValueError:
-        return jsonify({'error': 'Invalid date format'}), 400
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    """Rooms free for every night of a stay"""
+    hotel = Hotel.query.filter_by(id=hotel_id, is_approved=True).first_or_404()
+    check_in, check_out = requested_range('check_in', 'check_out')
+    free = booking_service.rooms_free(hotel, check_in, check_out)
+    total = hotel.total_rooms or 0
+    return jsonify({'available_rooms': free, 'total_rooms': total, 'booked_rooms': max(0, total - free)})
+
 
 @app.route('/api/room-type-availability/<int:room_type_id>')
 def check_room_type_availability(room_type_id):
-    """API endpoint to check room type availability for specific dates"""
-    check_in_str = request.args.get('check_in')
-    check_out_str = request.args.get('check_out')
-    
-    if not check_in_str or not check_out_str:
-        return jsonify({'error': 'Check-in and check-out dates are required'}), 400
-    
-    try:
-        check_in = datetime.strptime(check_in_str, '%Y-%m-%d').date()
-        check_out = datetime.strptime(check_out_str, '%Y-%m-%d').date()
-        
-        room_type = RoomType.query.get_or_404(room_type_id)
-        
-        # Get all overlapping bookings for this room type
-        overlapping_bookings = Booking.query.filter(
-            Booking.room_type_id == room_type_id,
-            Booking.status.in_(['pending', 'confirmed']),
-            Booking.check_in < check_out,
-            Booking.check_out > check_in
-        ).all()
-        
-        # Calculate availability for each date in the range
-        availability_data = []
-        current_date = check_in
-        min_available = float('inf')
-        
-        while current_date < check_out:
-            # Count rooms booked on this specific date
-            rooms_booked_on_date = 0
-            for booking in overlapping_bookings:
-                # Check if this booking overlaps with the current date
-                if booking.check_in <= current_date < booking.check_out:
-                    rooms_booked_on_date += booking.rooms
-            
-            # Calculate available rooms for this date
-            total_rooms = room_type.total_rooms or 0
-            available_rooms = max(0, total_rooms - rooms_booked_on_date)
-            min_available = min(min_available, available_rooms)
-            
-            availability_data.append({
-                'date': current_date.isoformat(),
-                'available_rooms': available_rooms,
-                'total_rooms': room_type.total_rooms,
-                'booked_rooms': rooms_booked_on_date
-            })
-            
-            current_date += timedelta(days=1)
-        
-        # Ensure min_available is not infinity
-        if min_available == float('inf'):
-            min_available = 0
-        
-        return jsonify({
-            'room_type_id': room_type_id,
-            'room_type_name': room_type.name,
-            'max_available_rooms': max(0, min_available),
-            'total_rooms': room_type.total_rooms,
-            'price_per_night': room_type.price_per_night,
-            'max_occupancy': room_type.max_occupancy,
-            'availability_by_date': availability_data,
-            'check_in': check_in.isoformat(),
-            'check_out': check_out.isoformat(),
-            'overlapping_bookings_count': len(overlapping_bookings)
-        })
-        
-    except ValueError:
-        return jsonify({'error': 'Invalid date format'}), 400
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    """Availability of one room type, night by night"""
+    room_type = RoomType.query.filter_by(id=room_type_id, is_active=True).first_or_404()
+    if not room_type.hotel.is_approved:
+        abort(404)
+    check_in, check_out = requested_range('check_in', 'check_out')
+    nights = []
+    for day, next_day in each_day(check_in, check_out):
+        free = booking_service.rooms_free(room_type.hotel, day, next_day, room_type)
+        nights.append({'date': day.isoformat(), 'available_rooms': free,
+                       'total_rooms': room_type.total_rooms,
+                       'booked_rooms': max(0, (room_type.total_rooms or 0) - free)})
+    return jsonify({
+        'room_type_id': room_type.id,
+        'room_type_name': room_type.name,
+        'max_available_rooms': min(night['available_rooms'] for night in nights),
+        'total_rooms': room_type.total_rooms,
+        'price_per_night': room_type.price_per_night,
+        'max_occupancy': room_type.max_occupancy,
+        'availability_by_date': nights,
+        'check_in': check_in.isoformat(),
+        'check_out': check_out.isoformat(),
+    })
+
 
 @app.route('/api/vehicle-availability/<int:vehicle_id>')
 def check_vehicle_availability(vehicle_id):
-    """API endpoint to check vehicle availability for specific dates"""
-    pickup_date_str = request.args.get('pickup_date')
-    return_date_str = request.args.get('return_date')
-    
-    if not pickup_date_str or not return_date_str:
-        return jsonify({'error': 'Pickup and return dates are required'}), 400
-    
-    try:
-        pickup_date = datetime.strptime(pickup_date_str, '%Y-%m-%d').date()
-        return_date = datetime.strptime(return_date_str, '%Y-%m-%d').date()
-        
-        vehicle = Vehicle.query.get_or_404(vehicle_id)
-        
-        # Get all overlapping bookings for this vehicle
-        # A booking overlaps if it starts before the requested end date AND ends after the requested start date
-        overlapping_bookings = VehicleBooking.query.filter(
-            VehicleBooking.vehicle_id == vehicle_id,
-            VehicleBooking.status.in_(['pending', 'confirmed']),
-            VehicleBooking.pickup_date < return_date,
-            VehicleBooking.return_date > pickup_date
-        ).all()
-        
-        # Calculate availability for each date in the range
-        availability_data = []
-        current_date = pickup_date
-        min_available = float('inf')
-        
-        while current_date < return_date:
-            # Count vehicle slots booked on this specific date (sum of quantity)
-            vehicles_booked_on_date = 0
-            for booking in overlapping_bookings:
-                if booking.pickup_date <= current_date < booking.return_date:
-                    vehicles_booked_on_date += getattr(booking, 'quantity', 1)
-            
-            # Calculate available vehicles for this date
-            available_vehicles = max(0, vehicle.total_vehicles - vehicles_booked_on_date)
-            min_available = min(min_available, available_vehicles)
-            
-            availability_data.append({
-                'date': current_date.isoformat(),
-                'available_vehicles': available_vehicles,
-                'total_vehicles': vehicle.total_vehicles,
-                'booked_vehicles': vehicles_booked_on_date
-            })
-            
-            current_date += timedelta(days=1)
-        
-        # Ensure min_available is not infinity
-        if min_available == float('inf'):
-            min_available = 0
-        
-        return jsonify({
-            'vehicle_id': vehicle_id,
-            'vehicle_name': f"{vehicle.make} {vehicle.model}",
-            'max_available_vehicles': max(0, min_available),
-            'total_vehicles': vehicle.total_vehicles,
-            'price_per_day': vehicle.price_per_day,
-            'price_per_hour': vehicle.price_per_hour,
-            'availability_by_date': availability_data,
-            'pickup_date': pickup_date.isoformat(),
-            'return_date': return_date.isoformat(),
-            'overlapping_bookings_count': len(overlapping_bookings)
-        })
-        
-    except ValueError:
-        return jsonify({'error': 'Invalid date format'}), 400
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    """Availability of one vehicle, day by day"""
+    vehicle = Vehicle.query.filter_by(id=vehicle_id, is_active=True).first_or_404()
+    if not vehicle.rental_company.is_approved:
+        abort(404)
+    pickup_date, return_date = requested_range('pickup_date', 'return_date')
+    days = []
+    for day, next_day in each_day(pickup_date, return_date):
+        free = booking_service.vehicles_free(vehicle, day, next_day)
+        days.append({'date': day.isoformat(), 'available_vehicles': free,
+                     'total_vehicles': vehicle.total_vehicles,
+                     'booked_vehicles': max(0, (vehicle.total_vehicles or 0) - free)})
+    return jsonify({
+        'vehicle_id': vehicle.id,
+        'vehicle_name': f"{vehicle.make} {vehicle.model}",
+        'max_available_vehicles': min(day['available_vehicles'] for day in days),
+        'total_vehicles': vehicle.total_vehicles,
+        'price_per_day': vehicle.price_per_day,
+        'price_per_hour': vehicle.price_per_hour,
+        'availability_by_date': days,
+        'pickup_date': pickup_date.isoformat(),
+        'return_date': return_date.isoformat(),
+    })
 
 @app.route('/cancel_booking/<int:booking_id>', methods=['GET', 'POST'])
 @login_required
 def cancel_booking(booking_id):
     booking = Booking.query.get_or_404(booking_id)
-    if booking.user_id != current_user.id and current_user.role not in {'admin', 'superadmin'}:
+    is_admin = current_user.role in {'admin', 'superadmin'}
+    if booking.user_id != current_user.id and not is_admin:
         flash('You cannot cancel this booking.', 'error')
         return redirect(url_for('user_dashboard'))
+    fallback = url_for('admin_dashboard') if is_admin else url_for('user_dashboard')
+    target = safe_local_redirect(request.form.get('next') or request.referrer, fallback)
     if request.method == 'GET':
         flash('Submit the cancellation form to cancel this booking.', 'info')
-        return redirect(safe_local_redirect(request.referrer, url_for('user_dashboard')))
-    if booking.status not in {'pending', 'confirmed'}:
-        flash('This booking can no longer be cancelled.', 'warning')
-        return redirect(safe_local_redirect(request.form.get('next') or request.referrer, url_for('user_dashboard')))
-    if booking.check_in <= date.today():
-        flash('Bookings that have started cannot be cancelled online. Contact the property for help.', 'warning')
-        return redirect(safe_local_redirect(request.form.get('next') or request.referrer, url_for('user_dashboard')))
-
-    booking.status = 'cancelled'
-    db.session.commit()
+        return redirect(target)
+    try:
+        booking_service.change_status(booking, 'cancel', by_traveler=booking.user_id == current_user.id)
+    except BookingError as error:
+        flash(error.message, 'warning')
+        return redirect(target)
     message = 'Booking cancelled successfully.'
     if booking.payment_status == 'paid':
         message += ' Contact the property directly about any refund.'
     flash(message, 'success')
-    fallback = url_for('admin_dashboard') if current_user.role == 'admin' else url_for('user_dashboard')
-    return redirect(safe_local_redirect(request.form.get('next') or request.referrer, fallback))
+    return redirect(target)
 
 # Hotel Review Routes
 @app.route('/hotel/<int:hotel_id>/review', methods=['GET', 'POST'])
@@ -2386,7 +2032,7 @@ def submit_hotel_review(hotel_id):
     hotel = Hotel.query.get_or_404(hotel_id)
     
     if request.method == 'POST':
-        rating = int(request.form['rating'])
+        rating = form_number('rating', 'Rating', minimum=1, maximum=5)
         title = request.form.get('title', '').strip()
         comment = request.form.get('comment', '').strip()
         booking_id = request.form.get('booking_id')
@@ -2470,7 +2116,7 @@ def submit_vehicle_review(rental_id):
     rental_company = VehicleRental.query.get_or_404(rental_id)
     
     if request.method == 'POST':
-        rating = int(request.form['rating'])
+        rating = form_number('rating', 'Rating', minimum=1, maximum=5)
         title = request.form.get('title', '').strip()
         comment = request.form.get('comment', '').strip()
         booking_id = request.form.get('booking_id')
@@ -2757,108 +2403,50 @@ def vehicle_rental_detail(rental_id):
 @app.route('/book-vehicle/<int:vehicle_id>', methods=['GET', 'POST'])
 @login_required
 def book_vehicle(vehicle_id):
-    """Book a vehicle"""
+    """Request a vehicle"""
     if current_user.role != 'user':
         flash('Access denied! Only regular users can book vehicles.', 'error')
         return redirect(url_for('index'))
-    
+
     vehicle = Vehicle.query.get_or_404(vehicle_id)
     rental = vehicle.rental_company
     if not vehicle.is_active or not rental.is_approved:
         flash('This vehicle is not currently available to book.', 'warning')
         return redirect(url_for('vehicle_rentals'))
-    
+
+    def again(message):
+        flash(message, 'error')
+        return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
+
     if request.method == 'POST':
         try:
-            pickup_date = datetime.strptime(request.form['pickup_date'], '%Y-%m-%d').date()
-            return_date = datetime.strptime(request.form['return_date'], '%Y-%m-%d').date()
+            pickup_date, return_date = booking_service.parse_date_range(
+                request.form.get('pickup_date', ''), request.form.get('return_date', ''))
             pickup_time = datetime.strptime(request.form['pickup_time'], '%H:%M').time()
             return_time = datetime.strptime(request.form['return_time'], '%H:%M').time()
-            pickup_location = request.form['pickup_location'].strip()
-            return_location = request.form['return_location'].strip()
-            drivers_license = request.form['drivers_license'].strip()
-            drivers_license_expiry = datetime.strptime(request.form['drivers_license_expiry'], '%Y-%m-%d').date()
-            num_vehicles = int(request.form.get('num_vehicles', 1))
+            license_expiry = datetime.strptime(request.form['drivers_license_expiry'], '%Y-%m-%d').date()
+            quantity = int(request.form.get('num_vehicles', 1))
+        except BookingError as error:
+            return again(error.message)
         except (KeyError, TypeError, ValueError):
-            flash('Enter valid dates, times, license details, and vehicle quantity.', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        special_requests = request.form.get('special_requests', '').strip()
-        
-        # Validate dates
-        if pickup_date >= return_date:
-            flash('Return date must be after pickup date', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        
-        if pickup_date < date.today():
-            flash('Pickup date cannot be in the past', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-
+            return again('Enter valid dates, times, license details, and vehicle quantity.')
+        pickup_location = request.form.get('pickup_location', '').strip()[:200]
+        return_location = request.form.get('return_location', '').strip()[:200]
+        drivers_license = request.form.get('drivers_license', '').strip()[:50]
         if not pickup_location or not return_location or not drivers_license:
-            flash('Complete your license number and both pickup and return locations.', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        if drivers_license_expiry < return_date:
-            flash('Your driver’s license must remain valid through the return date.', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        if num_vehicles < 1 or num_vehicles > (vehicle.total_vehicles or 0):
-            flash('Choose a valid number of vehicles.', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        
-        # Calculate total amount
-        days = (return_date - pickup_date).days
-        if days == 0:
-            days = 1  # Minimum 1 day
-        
-        total_amount = vehicle.price_per_day * days * num_vehicles
-        
-        # Check vehicle availability: sum of quantities in overlapping bookings + requested <= total
-        overlapping = VehicleBooking.query.filter(
-            VehicleBooking.vehicle_id == vehicle_id,
-            VehicleBooking.status.in_(['pending', 'confirmed']),
-            or_(
-                and_(
-                    VehicleBooking.pickup_date <= pickup_date,
-                    VehicleBooking.return_date > pickup_date
-                ),
-                and_(
-                    VehicleBooking.pickup_date < return_date,
-                    VehicleBooking.return_date >= return_date
-                ),
-                and_(
-                    VehicleBooking.pickup_date >= pickup_date,
-                    VehicleBooking.return_date <= return_date
-                )
-            )
-        ).all()
-        slots_booked = sum(getattr(b, 'quantity', 1) for b in overlapping)
-        if slots_booked + num_vehicles > vehicle.total_vehicles:
-            flash('Not enough vehicles available for selected dates', 'error')
-            return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
-        
-        # Create booking
-        booking = VehicleBooking(
-            user_id=current_user.id,
-            rental_company_id=rental.id,
-            vehicle_id=vehicle.id,
-            quantity=num_vehicles,
-            pickup_date=pickup_date,
-            return_date=return_date,
-            pickup_time=pickup_time,
-            return_time=return_time,
-            pickup_location=pickup_location,
-            return_location=return_location,
-            drivers_license=drivers_license,
-            drivers_license_expiry=drivers_license_expiry,
-            total_amount=total_amount,
-            special_requests=special_requests,
-            booking_reference=generate_vehicle_booking_reference()
-        )
-        
-        db.session.add(booking)
-        db.session.commit()
-        
-        flash('Vehicle booked successfully!', 'success')
+            return again('Complete your license number and both pickup and return locations.')
+        if license_expiry < return_date:
+            return again('Your driver’s license must remain valid through the return date.')
+        try:
+            booking = booking_service.book_vehicle(
+                current_user, vehicle, pickup_date, return_date, quantity, pickup_time, return_time,
+                pickup_location, return_location, drivers_license, license_expiry,
+                special_requests=request.form.get('special_requests', '').strip()[:1000])
+        except BookingError as error:
+            return again(error.message)
+        flash('Rental request sent. The rental partner will confirm or decline it.', 'success')
         return redirect(url_for('vehicle_booking_confirmation', booking_id=booking.id))
-    
+
     return render_template('book_vehicle.html', vehicle=vehicle, rental=rental)
 
 @app.route('/vehicle-booking-confirmation/<int:booking_id>')
@@ -2897,20 +2485,17 @@ def cancel_vehicle_booking(booking_id):
     if booking.user_id != current_user.id:
         flash('You cannot cancel this booking.', 'error')
         return redirect(url_for('user_dashboard'))
-    if booking.status not in {'pending', 'confirmed'}:
-        flash('This booking can no longer be cancelled.', 'warning')
-        return redirect(safe_local_redirect(request.form.get('next'), url_for('user_dashboard')))
-    if booking.pickup_date <= date.today():
-        flash('Bookings that have started cannot be cancelled online. Contact the rental company for help.', 'warning')
-        return redirect(safe_local_redirect(request.form.get('next'), url_for('user_dashboard')))
-
-    booking.status = 'cancelled'
-    db.session.commit()
+    target = safe_local_redirect(request.form.get('next'), url_for('user_dashboard'))
+    try:
+        booking_service.change_status(booking, 'cancel', by_traveler=True)
+    except BookingError as error:
+        flash(error.message, 'warning')
+        return redirect(target)
     message = 'Vehicle booking cancelled successfully.'
     if booking.payment_status == 'paid':
         message += ' Contact the rental company directly about any refund.'
     flash(message, 'success')
-    return redirect(safe_local_redirect(request.form.get('next'), url_for('user_dashboard')))
+    return redirect(target)
 
 @app.route('/complete-vehicle-owner-profile', methods=['GET', 'POST'])
 @login_required
@@ -3110,19 +2695,19 @@ def add_vehicle(rental_id):
     # Note: Vehicles can be added immediately without company approval
     
     if request.method == 'POST':
-        make = request.form['make'].strip()
-        model = request.form['model'].strip()
-        year = int(request.form['year'])
+        make = form_text('make', 'Make', 50)
+        model = form_text('model', 'Model', 50)
+        year = form_number('year', 'Year', minimum=1950, maximum=date.today().year + 1)
         vehicle_type = request.form['vehicle_type'].strip()
         transmission = request.form['transmission'].strip()
         fuel_type = request.form['fuel_type'].strip()
-        seating_capacity = int(request.form['seating_capacity'])
+        seating_capacity = form_number('seating_capacity', 'Seats', minimum=1, maximum=80)
         luggage_capacity = request.form.get('luggage_capacity', '').strip()
         mileage = request.form.get('mileage', '').strip()
         features = request.form.getlist('features')
-        price_per_day = float(request.form['price_per_day'])
-        price_per_hour = float(request.form.get('price_per_hour', 0)) or None
-        total_vehicles = int(request.form['total_vehicles'])
+        price_per_day = form_number('price_per_day', 'Price per day', float, minimum=1, maximum=10_000_000)
+        price_per_hour = form_number('price_per_hour', 'Price per hour', float, maximum=1_000_000, optional=True) or None
+        total_vehicles = form_number('total_vehicles', 'Number of vehicles', minimum=0, maximum=1000)
         
         # Handle vehicle image upload
         try:
@@ -3230,19 +2815,19 @@ def edit_vehicle(vehicle_id):
             flash(str(error), 'error')
             return redirect(request.url)
 
-        vehicle.make = request.form['make'].strip()
-        vehicle.model = request.form['model'].strip()
-        vehicle.year = int(request.form['year'])
+        vehicle.make = form_text('make', 'Make', 50)
+        vehicle.model = form_text('model', 'Model', 50)
+        vehicle.year = form_number('year', 'Year', minimum=1950, maximum=date.today().year + 1)
         vehicle.vehicle_type = request.form['vehicle_type'].strip()
         vehicle.transmission = request.form['transmission'].strip()
         vehicle.fuel_type = request.form['fuel_type'].strip()
-        vehicle.seating_capacity = int(request.form['seating_capacity'])
+        vehicle.seating_capacity = form_number('seating_capacity', 'Seats', minimum=1, maximum=80)
         vehicle.luggage_capacity = request.form.get('luggage_capacity', '').strip()
         vehicle.mileage = request.form.get('mileage', '').strip()
         vehicle.features = json.dumps(request.form.getlist('features'))
-        vehicle.price_per_day = float(request.form['price_per_day'])
-        vehicle.price_per_hour = float(request.form.get('price_per_hour', 0)) or None
-        vehicle.total_vehicles = int(request.form['total_vehicles'])
+        vehicle.price_per_day = form_number('price_per_day', 'Price per day', float, minimum=1, maximum=10_000_000)
+        vehicle.price_per_hour = form_number('price_per_hour', 'Price per hour', float, maximum=1_000_000, optional=True) or None
+        vehicle.total_vehicles = form_number('total_vehicles', 'Number of vehicles', minimum=0, maximum=1000)
         
         if new_image:
             vehicle.images = json.dumps([new_image])
@@ -3258,73 +2843,28 @@ def edit_vehicle(vehicle_id):
     
     return render_template('edit_vehicle.html', vehicle=vehicle, rental=rental, features_list=features_list)
 
+def rental_decision(booking_id, action, done):
+    booking = VehicleBooking.query.get_or_404(booking_id)
+    return partner_decision(booking, booking.vehicle.rental_company.owner_id, 'vehicle_rental',
+                            action, 'vehicle_rental_dashboard', done)
+
+
 @app.route('/vehicle-rental/booking/<int:booking_id>/accept', methods=['GET', 'POST'])
 @login_required
 def accept_vehicle_booking(booking_id):
-    """Accept a vehicle booking"""
-    booking = VehicleBooking.query.get_or_404(booking_id)
-    rental = booking.vehicle.rental_company
-    
-    # Check if user owns this rental company
-    if current_user.role != 'vehicle_rental' or rental.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
+    return rental_decision(booking_id, 'accept', 'Vehicle booking accepted successfully!')
 
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('vehicle_rental_dashboard'))
-    
-    booking.status = 'confirmed'
-    # Confirmation reserves the vehicle; payment remains pending until handled directly.
-    booking.payment_status = 'pending'
-    db.session.commit()
-    
-    flash('Vehicle booking accepted successfully!', 'success')
-    return redirect(url_for('vehicle_rental_dashboard'))
 
 @app.route('/vehicle-rental/booking/<int:booking_id>/reject', methods=['GET', 'POST'])
 @login_required
 def reject_vehicle_booking(booking_id):
-    """Reject a vehicle booking"""
-    booking = VehicleBooking.query.get_or_404(booking_id)
-    rental = booking.vehicle.rental_company
-    
-    # Check if user owns this rental company
-    if current_user.role != 'vehicle_rental' or rental.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
+    return rental_decision(booking_id, 'decline', 'Vehicle booking declined.')
 
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('vehicle_rental_dashboard'))
-    
-    booking.status = 'cancelled'
-    db.session.commit()
-    
-    flash('Vehicle booking rejected successfully!', 'success')
-    return redirect(url_for('vehicle_rental_dashboard'))
 
 @app.route('/vehicle-rental/booking/<int:booking_id>/complete', methods=['GET', 'POST'])
 @login_required
 def complete_vehicle_booking(booking_id):
-    """Mark vehicle booking as completed"""
-    booking = VehicleBooking.query.get_or_404(booking_id)
-    rental = booking.vehicle.rental_company
-    
-    # Check if user owns this rental company
-    if current_user.role != 'vehicle_rental' or rental.owner_id != current_user.id:
-        flash('Access denied!', 'error')
-        return redirect(url_for('index'))
-
-    if request.method == 'GET':
-        flash('Use the booking action button to confirm this change.', 'info')
-        return redirect(url_for('vehicle_rental_dashboard'))
-    
-    booking.status = 'completed'
-    db.session.commit()
-    
-    flash('Vehicle booking marked as completed!', 'success')
-    return redirect(url_for('vehicle_rental_dashboard'))
+    return rental_decision(booking_id, 'complete', 'Vehicle booking marked as completed!')
 
 # Translation API Routes
 @app.route('/api/reverse-geocode')
@@ -3397,7 +2937,7 @@ def api_tts():
         b64_audio = base64.b64encode(audio_bytes).decode("ascii")
         return jsonify({"ok": True, "audio_base64": b64_audio, "mime": "audio/mpeg"})
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": False, "error": server_error()}), 500
 
 @app.route('/api/translate-tts', methods=['POST'])
 @rate_limit('translate-tts', 30, 60)
@@ -3425,7 +2965,7 @@ def api_translate_tts():
             "mime": "audio/mpeg",
         })
     except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": False, "error": server_error()}), 500
 
 @app.route('/translator')
 def translator():
@@ -3613,8 +3153,8 @@ def get_complaints():
         elif sort_by == 'oldest':
             query = query.order_by(Complaint.created_at.asc())
         elif sort_by == 'severity':
-            severity_order = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
-            query = query.order_by(Complaint.severity.desc())
+            urgency = case({'critical': 4, 'high': 3, 'medium': 2, 'low': 1}, value=Complaint.severity, else_=0)
+            query = query.order_by(urgency.desc(), Complaint.created_at.desc())
         elif sort_by == 'location':
             query = query.order_by(Complaint.location.asc())
         
@@ -3643,7 +3183,7 @@ def get_complaints():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': server_error()
         }), 500
 
 @app.route('/admin/complaints')
@@ -3694,7 +3234,7 @@ def update_complaint_status(complaint_id):
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': server_error()}), 500
 
 # Chatbot API Routes
 @app.route('/api/chatbot/hotels')
@@ -3734,7 +3274,7 @@ def chatbot_get_hotels():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': server_error()
         }), 500
 
 @app.route('/api/chatbot/room-types')
@@ -3767,7 +3307,7 @@ def chatbot_get_room_types():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': server_error()
         }), 500
 
 @app.route('/api/chatbot/vehicles')
@@ -3811,23 +3351,20 @@ def chatbot_get_vehicles():
     except Exception as e:
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': server_error()
         }), 500
 
 def chatbot_error(message, status=400):
     return jsonify({'success': False, 'error': message}), status
 
 
-def parse_stay_dates(start, end):
-    """Parse YYYY-MM-DD strings; the range must start today or later and end after it starts."""
-    try:
-        first = datetime.strptime(str(start), '%Y-%m-%d').date()
-        last = datetime.strptime(str(end), '%Y-%m-%d').date()
-    except ValueError:
-        return None
-    if first < date.today() or last <= first:
-        return None
-    return first, last
+def booking_response(booking):
+    return jsonify({
+        'success': True,
+        'booking_reference': booking.booking_reference,
+        'booking_id': booking.id,
+        'total_amount': booking.total_amount
+    })
 
 
 @app.route('/api/chatbot/create-hotel-booking', methods=['POST'])
@@ -3846,47 +3383,12 @@ def chatbot_create_hotel_booking():
     except (KeyError, TypeError, ValueError):
         return chatbot_error('Missing or invalid booking details')
 
-    dates = parse_stay_dates(data.get('check_in'), data.get('check_out'))
-    if not dates:
-        return chatbot_error('Choose a check-in date from today onwards and a later check-out date')
-    check_in, check_out = dates
-
-    room_type = RoomType.query.filter_by(id=room_type_id, hotel_id=hotel_id, is_active=True).first()
-    if not room_type or not room_type.hotel.is_approved:
+    check_in, check_out = booking_service.parse_date_range(data.get('check_in'), data.get('check_out'))
+    room_type = RoomType.query.filter_by(id=room_type_id, hotel_id=hotel_id).first()
+    if not room_type:
         return chatbot_error('That room is not available to book', 404)
-    if rooms < 1 or guests < 1 or guests > room_type.max_occupancy * rooms:
-        return chatbot_error(f'Each room holds up to {room_type.max_occupancy} guests')
-
-    overlapping = Booking.query.filter(
-        Booking.room_type_id == room_type.id,
-        Booking.status.in_(['pending', 'confirmed']),
-        Booking.check_in < check_out,
-        Booking.check_out > check_in
-    ).all()
-    available = max(0, (room_type.total_rooms or 0) - sum(b.rooms for b in overlapping))
-    if rooms > available:
-        return chatbot_error(f'Only {available} rooms available for those dates')
-
-    booking = Booking(
-        user_id=current_user.id,
-        hotel_id=room_type.hotel_id,
-        room_type_id=room_type.id,
-        check_in=check_in,
-        check_out=check_out,
-        guests=guests,
-        rooms=rooms,
-        total_amount=(check_out - check_in).days * rooms * room_type.price_per_night,
-        status='pending',
-        booking_reference=generate_booking_reference()
-    )
-    db.session.add(booking)
-    db.session.commit()
-    return jsonify({
-        'success': True,
-        'booking_reference': booking.booking_reference,
-        'booking_id': booking.id,
-        'total_amount': booking.total_amount
-    })
+    return booking_response(booking_service.book_stay(
+        current_user, room_type.hotel, check_in, check_out, rooms, guests, room_type=room_type))
 
 
 @app.route('/api/chatbot/create-vehicle-booking', methods=['POST'])
@@ -3902,48 +3404,14 @@ def chatbot_create_vehicle_booking():
     except (KeyError, TypeError, ValueError):
         return chatbot_error('Missing or invalid booking details')
 
-    dates = parse_stay_dates(data.get('pickup_date'), data.get('return_date'))
-    if not dates:
-        return chatbot_error('Choose a pickup date from today onwards and a later return date')
-    pickup_date, return_date = dates
-
-    vehicle = Vehicle.query.get(vehicle_id)
-    if not vehicle or not vehicle.is_active or not vehicle.rental_company.is_approved:
+    pickup_date, return_date = booking_service.parse_date_range(data.get('pickup_date'), data.get('return_date'))
+    vehicle = db.session.get(Vehicle, vehicle_id)
+    if not vehicle:
         return chatbot_error('That vehicle is not available to book', 404)
-
-    overlapping = VehicleBooking.query.filter(
-        VehicleBooking.vehicle_id == vehicle.id,
-        VehicleBooking.status.in_(['pending', 'confirmed']),
-        VehicleBooking.pickup_date < return_date,
-        VehicleBooking.return_date > pickup_date
-    ).all()
-    if sum(b.quantity or 1 for b in overlapping) + 1 > (vehicle.total_vehicles or 0):
-        return chatbot_error('That vehicle is fully booked for those dates')
-
-    booking = VehicleBooking(
-        user_id=current_user.id,
-        rental_company_id=vehicle.rental_company_id,
-        vehicle_id=vehicle.id,
-        pickup_date=pickup_date,
-        return_date=return_date,
-        pickup_time=datetime.strptime('10:00', '%H:%M').time(),
-        return_time=datetime.strptime('18:00', '%H:%M').time(),
-        pickup_location='Chatbot Booking',
-        return_location='Chatbot Booking',
-        drivers_license='CHATBOT_BOOKING',
-        drivers_license_expiry=date.today() + timedelta(days=365),
-        total_amount=(return_date - pickup_date).days * vehicle.price_per_day,
-        status='pending',
-        booking_reference=generate_vehicle_booking_reference()
-    )
-    db.session.add(booking)
-    db.session.commit()
-    return jsonify({
-        'success': True,
-        'booking_reference': booking.booking_reference,
-        'booking_id': booking.id,
-        'total_amount': booking.total_amount
-    })
+    return booking_response(booking_service.book_vehicle(
+        current_user, vehicle, pickup_date, return_date, 1,
+        datetime.strptime('10:00', '%H:%M').time(), datetime.strptime('18:00', '%H:%M').time(),
+        'Chatbot Booking', 'Chatbot Booking', 'CHATBOT_BOOKING', date.today() + timedelta(days=365)))
 
 
 # ----- VAPI webhook (watch/ESP32 -> VAPI -> this app). Bookings can be manual (website) or via voice (VAPI). -----
@@ -4002,7 +3470,7 @@ def vapi_webhook():
             return _vapi_get_booking_status(data)
         return jsonify({'success': False, 'message': f'Unknown action: {action}'}), 400
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return jsonify({'success': False, 'message': server_error()}), 500
 
 def _vapi_list_hotels(data):
     try:
@@ -4019,7 +3487,7 @@ def _vapi_list_hotels(data):
         resp.headers['Content-Type'] = 'application/json; charset=utf-8'
         return resp
     except Exception as e:
-        return jsonify({'success': False, 'message': f'Error loading hotels: {str(e)}', 'data': {'hotels': []}}), 500
+        return jsonify({'success': False, 'message': f'Error loading hotels: {server_error()}', 'data': {'hotels': []}}), 500
 
 def _vapi_list_vehicles(data):
     city = (data.get('city') or '').strip()
@@ -4040,138 +3508,80 @@ def _vapi_list_vehicles(data):
         'data': {'vehicles': out}
     })
 
-def _vapi_create_hotel_booking(data):
-    username = (data.get('username') or '').strip()
+def _vapi_traveler(data):
+    username = str(data.get('username') or '').strip()
     if not username:
-        return jsonify({'success': False, 'message': 'Missing username'}), 400
+        raise BookingError('Missing username')
     user = User.query.filter_by(username=username).first()
     if not user or user.role != 'user':
-        return jsonify({'success': False, 'message': 'User not found or cannot book hotels'}), 404
-    hotel_name = (data.get('hotel_name') or '').strip()
-    area = (data.get('area') or data.get('city') or '').strip()
-    check_in_s = data.get('check_in') or data.get('checkin') or ''
-    check_out_s = data.get('check_out') or data.get('checkout') or ''
-    rooms = data.get('rooms', 1)
-    guests = data.get('guests', rooms)
-    if not hotel_name or not check_in_s or not check_out_s:
-        return jsonify({'success': False, 'message': 'Missing hotel_name, check_in/checkin, or check_out/checkout'}), 400
-    query = Hotel.query.filter_by(is_approved=True).filter(Hotel.name.ilike(f'%{hotel_name}%'))
-    if area:
-        query = query.filter(Hotel.city.ilike(f'%{area}%'))
-    hotel = query.first()
-    if not hotel:
-        return jsonify({'success': False, 'message': 'Hotel not found'}), 404
+        raise BookingError('User not found or cannot book', 404)
+    return user
+
+
+def _vapi_count(data, name, default):
     try:
-        check_in = datetime.strptime(check_in_s.strip()[:10], '%Y-%m-%d').date()
-        check_out = datetime.strptime(check_out_s.strip()[:10], '%Y-%m-%d').date()
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid date format; use YYYY-MM-DD'}), 400
-    if check_out <= check_in:
-        return jsonify({'success': False, 'message': 'Check-out must be after check-in'}), 400
-    rooms, guests = max(1, int(rooms)), max(1, int(guests))
-    overlapping = Booking.query.filter(
-        Booking.hotel_id == hotel.id,
-        Booking.status.in_(['pending', 'confirmed']),
-        Booking.check_in < check_out,
-        Booking.check_out > check_in
-    ).all()
-    total_booked = sum(b.rooms for b in overlapping)
-    available = max(0, (hotel.total_rooms or 0) - total_booked)
-    if rooms > available:
-        return jsonify({'success': False, 'message': f'Only {available} rooms available for these dates'}), 400
-    nights = (check_out - check_in).days
-    total_amount = nights * rooms * hotel.price_per_night
-    special = json.dumps({'source': 'vapi'})
-    ref = generate_booking_reference()
-    booking = Booking(
-        user_id=user.id,
-        hotel_id=hotel.id,
-        room_type_id=None,
-        check_in=check_in,
-        check_out=check_out,
-        rooms=rooms,
-        guests=guests,
-        total_amount=total_amount,
-        special_requests=special,
-        booking_reference=ref,
-        status='confirmed',
-        payment_status='pending'
-    )
-    db.session.add(booking)
-    db.session.commit()
+        return max(1, int(data.get(name, default)))
+    except (TypeError, ValueError):
+        raise BookingError(f'{name} must be a number')
+
+
+def _vapi_create_hotel_booking(data):
+    try:
+        user = _vapi_traveler(data)
+        hotel_name = str(data.get('hotel_name') or '').strip()
+        area = str(data.get('area') or data.get('city') or '').strip()
+        check_in_s = data.get('check_in') or data.get('checkin') or ''
+        check_out_s = data.get('check_out') or data.get('checkout') or ''
+        if not hotel_name or not check_in_s or not check_out_s:
+            raise BookingError('Missing hotel_name, check_in/checkin, or check_out/checkout')
+        query = Hotel.query.filter_by(is_approved=True).filter(Hotel.name.ilike(f'%{hotel_name}%'))
+        if area:
+            query = query.filter(Hotel.city.ilike(f'%{area}%'))
+        hotel = query.first()
+        if not hotel:
+            raise BookingError('Hotel not found', 404)
+        check_in, check_out = booking_service.parse_date_range(str(check_in_s)[:10], str(check_out_s)[:10])
+        rooms = _vapi_count(data, 'rooms', 1)
+        guests = _vapi_count(data, 'guests', rooms)
+        room_type = booking_service.cheapest_room_type(hotel, check_in, check_out, rooms, guests)
+        booking = booking_service.book_stay(user, hotel, check_in, check_out, rooms, guests,
+                                            room_type=room_type, special_requests=json.dumps({'source': 'vapi'}))
+    except BookingError as error:
+        return jsonify({'success': False, 'message': error.message}), error.status
     return jsonify({
         'success': True,
-        'message': f'Hotel booking confirmed. Reference: {ref}. {hotel.name}, {rooms} room(s), {check_in} to {check_out}.',
-        'data': {'booking_id': booking.id, 'booking_reference': ref}
+        'message': f'Hotel booking request sent. Reference: {booking.booking_reference}. {hotel.name}, {rooms} room(s), '
+                   f'{check_in} to {check_out}. The hotel still has to confirm it.',
+        'data': {'booking_id': booking.id, 'booking_reference': booking.booking_reference}
     })
 
+
 def _vapi_create_vehicle_booking(data):
-    username = (data.get('username') or '').strip()
-    if not username:
-        return jsonify({'success': False, 'message': 'Missing username'}), 400
-    user = User.query.filter_by(username=username).first()
-    if not user or user.role != 'user':
-        return jsonify({'success': False, 'message': 'User not found or cannot book vehicles'}), 404
-    vehicle_id = data.get('vehicle_id')
-    rental_company_id = data.get('rental_company_id')
-    pickup_s = data.get('pickup_date')
-    return_s = data.get('return_date')
-    if not vehicle_id or not rental_company_id or not pickup_s or not return_s:
-        return jsonify({'success': False, 'message': 'Missing vehicle_id, rental_company_id, pickup_date, or return_date'}), 400
-    vehicle = Vehicle.query.get(vehicle_id)
-    if not vehicle or not vehicle.is_active or vehicle.rental_company_id != int(rental_company_id):
-        return jsonify({'success': False, 'message': 'Vehicle not found'}), 404
-    if not vehicle.rental_company.is_approved:
-        return jsonify({'success': False, 'message': 'Rental company not approved'}), 400
     try:
-        pickup_date = datetime.strptime(pickup_s, '%Y-%m-%d').date()
-        return_date = datetime.strptime(return_s, '%Y-%m-%d').date()
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid date format; use YYYY-MM-DD'}), 400
-    if return_date < pickup_date:
-        return jsonify({'success': False, 'message': 'Return date must be on or after pickup date'}), 400
-    days = max(1, (return_date - pickup_date).days)
-    num_vehicles = max(1, int(data.get('num_vehicles', 1)))
-    total_amount = vehicle.price_per_day * days * num_vehicles
-    overlapping_list = VehicleBooking.query.filter(
-        VehicleBooking.vehicle_id == vehicle_id,
-        VehicleBooking.status.in_(['pending', 'confirmed']),
-        or_(
-            and_(VehicleBooking.pickup_date <= pickup_date, VehicleBooking.return_date > pickup_date),
-            and_(VehicleBooking.pickup_date < return_date, VehicleBooking.return_date >= return_date),
-            and_(VehicleBooking.pickup_date >= pickup_date, VehicleBooking.return_date <= return_date)
-        )
-    ).all()
-    slots_booked = sum(getattr(b, 'quantity', 1) for b in overlapping_list)
-    if slots_booked + num_vehicles > vehicle.total_vehicles:
-        return jsonify({'success': False, 'message': 'Vehicle not available for selected dates'}), 400
-    special = json.dumps({'source': 'vapi'})
-    ref = generate_vehicle_booking_reference()
-    booking = VehicleBooking(
-        user_id=user.id,
-        rental_company_id=vehicle.rental_company_id,
-        vehicle_id=vehicle.id,
-        quantity=num_vehicles,
-        pickup_date=pickup_date,
-        return_date=return_date,
-        pickup_time=datetime.strptime('10:00', '%H:%M').time(),
-        return_time=datetime.strptime('18:00', '%H:%M').time(),
-        pickup_location=user.phone or 'Voice booking',
-        return_location=user.phone or 'Voice booking',
-        drivers_license=user.phone or 'VAPI_VOICE',
-        drivers_license_expiry=date.today() + timedelta(days=365),
-        total_amount=total_amount,
-        special_requests=special,
-        booking_reference=ref,
-        status='confirmed'
-    )
-    db.session.add(booking)
-    db.session.commit()
+        user = _vapi_traveler(data)
+        pickup_s = data.get('pickup_date')
+        return_s = data.get('return_date')
+        if not data.get('vehicle_id') or not data.get('rental_company_id') or not pickup_s or not return_s:
+            raise BookingError('Missing vehicle_id, rental_company_id, pickup_date, or return_date')
+        vehicle = db.session.get(Vehicle, _vapi_count(data, 'vehicle_id', 0))
+        if not vehicle or vehicle.rental_company_id != _vapi_count(data, 'rental_company_id', 0):
+            raise BookingError('Vehicle not found', 404)
+        pickup_date, return_date = booking_service.parse_date_range(pickup_s, return_s, same_day=True)
+        contact = user.phone or 'Voice booking'
+        booking = booking_service.book_vehicle(
+            user, vehicle, pickup_date, return_date, _vapi_count(data, 'num_vehicles', 1),
+            datetime.strptime('10:00', '%H:%M').time(), datetime.strptime('18:00', '%H:%M').time(),
+            contact, contact, user.phone or 'VAPI_VOICE', date.today() + timedelta(days=365),
+            special_requests=json.dumps({'source': 'vapi'}))
+    except BookingError as error:
+        return jsonify({'success': False, 'message': error.message}), error.status
     return jsonify({
         'success': True,
-        'message': f'Vehicle booking confirmed. Reference: {ref}. {vehicle.make} {vehicle.model}, {pickup_date} to {return_date}.',
-        'data': {'booking_id': booking.id, 'booking_reference': ref}
+        'message': f'Vehicle booking request sent. Reference: {booking.booking_reference}. {vehicle.make} {vehicle.model}, '
+                   f'{pickup_date} to {return_date}. The rental company still has to confirm it.',
+        'data': {'booking_id': booking.id, 'booking_reference': booking.booking_reference}
     })
+
 
 def _vapi_get_booking_status(data):
     ref = (data.get('booking_reference') or '').strip()
@@ -4238,13 +3648,15 @@ def bootstrap_superadmin():
             return jsonify({'ok': True, 'message': 'Superadmin created. Set SUPERADMIN_PASSWORD to a strong value before production use.'})
     except Exception as e:
         db.session.rollback()
-        return jsonify({'ok': False, 'error': str(e)}), 500
+        return jsonify({'ok': False, 'error': server_error()}), 500
 
 @app.route('/favicon.ico')
 def favicon():
     return '', 204
 
 if __name__ == '__main__':
+    with app.app_context():
+        db.create_all()  # adds new tables only; existing tables are not changed
     app.run(debug=os.environ.get('FLASK_DEBUG') == '1')
 
 

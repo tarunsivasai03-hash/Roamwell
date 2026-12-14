@@ -1,6 +1,7 @@
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
 from datetime import datetime
+import hashlib
 
 db = SQLAlchemy()
 
@@ -25,6 +26,13 @@ class User(UserMixin, db.Model):
     admin_profile = db.relationship('Admin', foreign_keys='Admin.user_id', backref='user')
     vehicle_bookings = db.relationship('VehicleBooking', backref='user', lazy=True)
     vehicle_rentals = db.relationship('VehicleRental', backref='owner', lazy=True)
+
+    def session_mark(self):
+        """Changes with the password, so old sessions stop working after a change."""
+        return hashlib.sha256((self.password_hash or '').encode('utf-8')).hexdigest()[:16]
+
+    def get_id(self):
+        return f'{self.id}:{self.session_mark()}'
 
 class Hotel(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -239,3 +247,17 @@ class Complaint(db.Model):
     
     # No user_id - completely anonymous
 
+class Notification(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    message = db.Column(db.String(300), nullable=False)
+    link = db.Column(db.String(200), nullable=True)
+    is_read = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class SavedTrip(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    title = db.Column(db.String(120), nullable=False)
+    plan_json = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
