@@ -1,186 +1,256 @@
 # Roamwell
 
-Roamwell is a Flask travel platform for discovering stays and vehicle rentals, planning trips, managing bookings, and using practical travel tools.
+A travel booking platform built with Flask. Travelers find stays and car rentals and plan their trips, partners manage their listings, and an administrator keeps the site in order.
 
-## What the app does
+![Roamwell home page](docs/screenshots/home.png)
 
-### Discover and book
+Roamwell takes booking **requests**: the property or rental company confirms or declines each one. It does not process payments, so prices shown are estimates that travelers settle with the provider.
 
-- Search and filter approved hotels and vehicle rentals.
-- Search stays by check-in, check-out, guests, and rooms. Only stays with space for every night are shown, with the total for your dates. A party is placed in rooms of one type; room types are not mixed. Vehicle rentals are not filtered by date.
-- Compare up to three options in the current browser.
-- View hotel, room type, rental company, and vehicle details.
-- Save hotels to an account wishlist.
-- Check room or vehicle availability when booking.
-- Review bookings, cancel where allowed, and leave eligible reviews.
-- Every booking, whether made on the website, in the chat assistant, or by voice, starts as a pending request. The property or rental company confirms or declines it.
-- Add a booking to your calendar with an .ics download.
-- Listings can show up to ten extra photos, and each property or rental company sets how late a confirmed booking can be cancelled online (1 to 30 days before). A booking keeps the terms it was made under.
-- Group stays, car rentals, and an itinerary into a named trip.
+## Contents
 
-Roamwell does not process payments or issue refunds. Displayed totals are booking estimates; travelers arrange payment and refund terms with the property or rental company.
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Project layout](#project-layout)
+- [Tests](#tests)
+- [Deploying](#deploying)
+- [Upgrading an existing database](#upgrading-an-existing-database)
+- [Voice booking API](#voice-booking-api)
+- [Known limitations](#known-limitations)
 
-### Plan and save trips
+## Features
 
-- Build and edit a day-by-day trip outline.
-- Adjust itinerary pace with Roam Rhythm, reorder stops, and save up to ten drafts on the current device.
-- Add hotel stays to a trip outline.
-- Create signed, read-only itinerary share links that expire after seven days. Anyone with a share link can view that itinerary, so do not include sensitive information.
-- Save up to twenty itineraries to your account and open them on any device.
-- Unsaved drafts and utility data stay in the browser. Saved itineraries and the wishlist are stored in the app database.
+### For travelers
 
-### Notifications and account
+- **Search by dates and guests.** Only stays with space for every night are listed, with the total for your dates.
+- **Book stays and vehicles** from the website, the on-page assistant, or a voice assistant.
+- **Manage bookings:** cancel within the listing's policy, add a booking to your calendar (.ics), and review completed stays and rentals.
+- **Plan trips:** build a day-by-day outline, reorder stops, save it to your account, or share a read-only link that expires after seven days.
+- **Group a journey:** put stays, car rentals, and an itinerary together in a named trip.
+- **Stay informed:** in-app notifications when a request is confirmed, declined, or completed.
+- Save favorite stays and compare up to three listings side by side.
 
-- In-app notifications tell partners about new requests and cancellations, and tell travelers when a request is confirmed, declined, or completed. Partners are also told when a listing is approved or rejected.
-- Account settings let you change your name, email, phone, and password. Changing the password signs out your other devices.
-- When a mail server is configured, the same notifications are also sent by email, and travelers and partners can reset a forgotten password with a one-hour, single-use link. Without one, nothing is emailed. Roamwell does not send text messages.
+### For hotel and rental partners
 
-### Traveler, partner, and admin workspaces
+- Manage property or company details, room types, and vehicles.
+- Add up to ten extra photos to a listing.
+- See an availability calendar and take dates off sale.
+- Choose how late a confirmed booking can be cancelled (1 to 30 days before). Each booking keeps the terms it was made under.
+- Accept, decline, and complete requests.
+- Reply to reviews and see booking estimates by month.
 
-- Traveler dashboards show account and booking activity.
-- Hotel partners manage profiles, room types, inventory, and reservations.
-- Vehicle rental partners manage company profiles, vehicles, and reservation requests.
-- Administrators review listings and traveler complaints.
-- Partners add photos, block dates on an availability calendar, set a cancellation policy, reply to reviews, and see booking estimates by month.
-- The superadmin can search accounts, suspend them (which signs them out and takes their listings off sale), and restore them.
-- Role checks protect the corresponding dashboards and actions.
+### For administrators
 
-### Travel tools
+- The **superadmin** approves or rejects new listings, handles traveler reports, appoints administrators, and suspends or restores accounts.
+- **Administrators** have an overview of approved stays and booking activity.
 
-| Tool | What it does | Data and provider notes |
+<details>
+<summary><strong>Travel tools</strong> (15 small utilities)</summary>
+
+| Tool | What it does | Notes |
 | --- | --- | --- |
-| Currency converter | Converts using a published reference rate | Fetches a rate from Frankfurter; requires an internet connection |
-| Weather forecast | Shows current conditions and a five-day forecast | Uses Open-Meteo geocoding and forecast services |
-| Time zone converter | Compares a local time across destinations | Uses browser time-zone data |
-| Distance calculator | Estimates straight-line distance between places | Geocodes places with Open-Meteo; this is not a road-distance estimate |
-| Trip budget planner | Totals the costs entered by the traveler | Calculated in the browser |
-| Packing checklist | Adds and checks packing items | Saved in the current browser |
-| Travel expense tracker | Records trip expenses and totals by currency | Saved in the current browser |
-| Flight information | Prepares a FlightAware search for a flight number | Opens an external site; Roamwell does not provide a live flight-status feed |
-| Travel documents checklist | Keeps a custom document reminder list | Saved in the current browser; requirements vary by route and traveler |
-| Emergency contacts | Saves trusted contacts for quick access | Saved in the current browser |
-| Travel phrase translator | Translates phrases and can produce speech | Uses server-side translation and speech providers; availability depends on those providers |
-| Trip cost splitter | Divides an amount evenly among travelers | Calculated in the browser |
-| Insurance checklist | Helps review common policy details | Informational checklist, not an insurance quote or policy |
-| Visa information | Prepares a web search for entry guidance | Verify requirements with the destination government or embassy |
-| Unit converter | Converts common travel measurements | Calculated in the browser |
+| Currency converter | Converts at a published reference rate | Uses Frankfurter |
+| Weather forecast | Current conditions and five days ahead | Uses Open-Meteo |
+| Time zone converter | Compares a local time across places | Browser time-zone data |
+| Distance calculator | Straight-line distance between places | Geocoded with Open-Meteo; not road distance |
+| Trip budget planner | Totals the costs you enter | Runs in the browser |
+| Packing checklist | Items to pack | Saved in the browser |
+| Expense tracker | Expenses and totals by currency | Saved in the browser |
+| Flight information | Searches a flight number on FlightAware | Opens an external site |
+| Documents checklist | Reminder list of travel documents | Saved in the browser |
+| Emergency contacts | Your trusted contacts | Saved in the browser |
+| Phrase translator | Translates and speaks phrases | Depends on external translation and speech services |
+| Cost splitter | Splits an amount evenly | Runs in the browser |
+| Insurance checklist | Common policy details to check | Not a quote or a policy |
+| Visa information | Searches for entry guidance | Verify with the embassy |
+| Unit converter | Common travel measurements | Runs in the browser |
 
-Food suggestions and destination guides are also available. AI-generated location guides require the optional Gemini configuration described below.
+Local food suggestions and destination guides are also included. Destination guides need a Gemini API key.
 
-## Routes
+</details>
 
-| Area | Routes |
-| --- | --- |
-| Public information | /, /about, /contact, /help-center, /guides, /terms, /privacy |
-| Account | /register, /login, /logout, /account, /notifications, /forgot-password, /reset-password/&lt;token&gt; |
-| Trips | /trips, /trips/&lt;trip_id&gt; |
-| Partner tools | /partner/&lt;kind&gt;/&lt;id&gt;/photos, /partner/&lt;kind&gt;/&lt;id&gt;/calendar, /partner/&lt;kind&gt;/&lt;id&gt;/policy, /partner/earnings |
-| Account management | /superadmin/users |
-| Discovery | /hotels, /hotel/&lt;hotel_id&gt;, /vehicle-rentals, /vehicle-rental/&lt;rental_id&gt; |
-| Traveler | /user/dashboard, /manage-bookings, /manage-vehicle-bookings, /wishlist, /itinerary-generator |
-| Booking | /book/&lt;hotel_id&gt;, /book-room/&lt;room_type_id&gt;, /book-vehicle/&lt;vehicle_id&gt;, confirmations, availability, and cancellation routes |
-| Saved itineraries | /my-itineraries |
-| Calendar | /booking/&lt;booking_id&gt;/calendar.ics, /vehicle-booking/&lt;booking_id&gt;/calendar.ics |
-| Itinerary sharing | /itinerary/share (create a link), /itinerary/share/&lt;token&gt; (view a shared trip) |
-| Hotel partner | /complete-hotel-profile, /hotel/dashboard, /hotel/profile/view, /hotel/profile/edit, /hotel/room-types/&lt;hotel_id&gt; |
-| Rental partner | /complete-vehicle-owner-profile, /vehicle-rental-dashboard, /vehicle-rental-profile, /view-vehicles |
-| Administration | /admin/dashboard, /superadmin/dashboard, /admin/complaints |
-| Travel tools | /travel-tools and /travel-tools/&lt;tool_slug&gt; |
-| Guides and translation | /food-recommendations, /location-blog, /translator |
-| API | Availability, chatbot booking, translation, food, location guide, complaints, reverse geocoding, and VAPI webhook endpoints under /api |
+## Screenshots
 
-Travel tool slugs are currency, weather, time-zone, distance, budget, packing, expenses, flights, documents, emergency, phrases, splitter, insurance, visa, and units. The phrases page redirects to /translator.
+**Search by dates and guests**
 
-Most route handlers are in app.py. Booking rules (availability, prices, status changes, notifications) are in booking_service.py. Account, notification, saved itinerary, and calendar routes are in features.py. Rate limits and password checks are in security.py, form checks in validation.py, and the itinerary format in trips.py. Partner tools are in partner.py, account management in admin_users.py, trip pages in journeys.py, image uploads in uploads.py, and email in mailer.py. SQLAlchemy models are in models.py. Tests are in tests/. Jinja templates are in templates/. Shared styling is in static/css/style.css; browser behavior is in static/js/main.js, static/js/itinerary.js, and static/js/travel-tools.js. The Roamwell mark is static/roamwell-mark.svg. Drawings shown for stays without a photo are in static/art/.
+![Stay search results for chosen dates](docs/screenshots/search.png)
 
-## Run locally
+**A stay page with photos, availability, and reviews**
 
-Use Python 3.12, as specified in runtime.txt.
+![Stay page showing room types and availability](docs/screenshots/stay.png)
 
-### Windows PowerShell
+The screenshots use sample data. Listings without a photo show a drawing.
 
-    python -m venv .venv
-    .venv\Scripts\Activate.ps1
-    pip install -r requirements.txt
-    $env:SUPERADMIN_PASSWORD = "choose-a-strong-local-password"
-    python init_db.py
-    python app.py
+## Quick start
 
-### macOS or Linux
+You need Python 3.11 or 3.12.
 
-    python3.12 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
-    export SUPERADMIN_PASSWORD="choose-a-strong-local-password"
-    python init_db.py
-    python app.py
+**Windows PowerShell**
 
-Open http://127.0.0.1:5000.
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+$env:SUPERADMIN_PASSWORD = "choose-a-strong-password"
+python init_db.py
+python app.py
+```
 
-If SUPERADMIN_PASSWORD is omitted in local development, database initialization creates the initial superadmin with the development password admin123. Set SUPERADMIN_PASSWORD before initializing a database you intend to share. Setting the variable later does not change a superadmin account that already exists; rotate that account's password before exposing the app.
+**macOS or Linux**
 
-init_db.py creates missing tables and required service accounts. It does not migrate existing tables. Review the migration notes below before pointing newer code at an older database.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+export SUPERADMIN_PASSWORD="choose-a-strong-password"
+python init_db.py
+python app.py
+```
 
-### Upgrading an existing database
+Then open http://127.0.0.1:5000.
 
-Newer versions add tables (notifications, saved itineraries, photos, blocked dates, cancellation terms, review replies, suspensions, and trips). Back up the database, then run python init_db.py before starting the server. Existing tables are not changed. Anyone signed in since before password-linked sessions has to sign in once more.
+`init_db.py` creates the tables and the `superadmin` account. If `SUPERADMIN_PASSWORD` is not set during local development, that account gets the password `admin123`; never use this on a shared or public site.
 
-## Run the tests
+### Try it out
 
-    python -m unittest discover tests
+A new install has no listings. To see a full booking:
 
-The tests use a temporary database and upload folder, not your data.
+1. Register a **Hotel partner** account, complete the property profile, and add a room type.
+2. Sign in as `superadmin` and approve the property.
+3. Register a **Traveler** account, search for the stay, and request a room.
+4. Sign back in as the partner and confirm the request.
+
+Car rentals work the same way with a **Vehicle rental partner** account and at least one vehicle.
 
 ## Configuration
 
-Set secrets in the process or hosting environment. Do not commit them to source control.
+Set these as environment variables. Keep secrets out of source control.
 
 | Variable | Purpose |
 | --- | --- |
-| SECRET_KEY | Flask session signing. Required when FLASK_ENV is production. |
-| DATABASE_URL | SQLAlchemy connection string. Defaults to instance/tourism.db (SQLite). |
-| FLASK_ENV | Set to production to require SECRET_KEY and SUPERADMIN_PASSWORD during first admin creation and to enable secure session cookies. |
-| SUPERADMIN_PASSWORD | Password for a newly created initial superadmin. It does not update an existing account. |
-| BOOTSTRAP_KEY | Protects POST /api/bootstrap-superadmin when configured; send it with the X-Bootstrap-Key header or supported form field. |
-| OPENROUTESERVICE_API_KEY | Optional server-side address lookup on the vehicle booking form. |
-| GEMINI_API_KEY | Enables AI location guide generation through the google-genai package. |
-| MAIL_SERVER | SMTP server. Email and password reset are off without it. |
-| MAIL_PORT | SMTP port, 587 by default. |
-| MAIL_USERNAME, MAIL_PASSWORD | SMTP sign-in, if the server needs one. |
-| MAIL_FROM | Sender address. |
-| MAIL_USE_TLS | STARTTLS is on unless set to 0. |
-| PUBLIC_URL | The site's address, used for links in emails. Required for email links when FLASK_ENV is production. |
-| VAPI_WEBHOOK_SECRET | Required for voice booking. Without it, POST /api/vapi/webhook returns 503. Send it as X-VAPI-Secret or a Bearer token. |
+| `SECRET_KEY` | Signs sessions and links. **Required in production.** |
+| `FLASK_ENV` | Set to `production` for secure cookies and to require the secrets above. |
+| `DATABASE_URL` | SQLAlchemy connection string. Default: SQLite at `instance/tourism.db`. |
+| `SUPERADMIN_PASSWORD` | Password for the superadmin when it is first created. Changing it later has no effect. |
+| `PUBLIC_URL` | The site's address, used in email links. Required for email in production. |
+| `MAIL_SERVER` | SMTP server. Without it, no email is sent and password reset is off. |
+| `MAIL_PORT` | SMTP port. Default: 587. |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | SMTP sign-in, if required. |
+| `MAIL_FROM` | Sender address. |
+| `MAIL_USE_TLS` | STARTTLS is on unless set to `0`. |
+| `VAPI_WEBHOOK_SECRET` | Turns on [voice booking](#voice-booking-api). |
+| `GEMINI_API_KEY` | Turns on AI destination guides. |
+| `OPENROUTESERVICE_API_KEY` | Turns on address lookup in the vehicle booking form. |
+| `BOOTSTRAP_KEY` | Protects `POST /api/bootstrap-superadmin`; send it as the `X-Bootstrap-Key` header. |
+| `FLASK_DEBUG` | Set to `1` only on your own machine. |
 
-Currency and weather tools call their public providers from the browser and do not use these environment keys. Translation and speech use the installed provider libraries and may fail when those providers are unavailable.
+## Project layout
 
-## Production notes
+| File | Contents |
+| --- | --- |
+| `app.py` | Application setup and most routes |
+| `models.py` | Database tables (SQLAlchemy) |
+| `booking_service.py` | Availability, prices, booking status, cancellation terms, notifications |
+| `features.py` | Accounts, password reset, notifications, saved itineraries, calendar files |
+| `partner.py` | Photos, availability calendar, policies, review replies, earnings |
+| `journeys.py` | Trip pages |
+| `admin_users.py` | Account search and suspension |
+| `security.py`, `validation.py` | Rate limits, password checks, form checks |
+| `uploads.py`, `mailer.py`, `trips.py` | Image uploads, email, itinerary format |
+| `templates/`, `static/` | Jinja pages, styles, scripts, and drawings |
+| `tests/` | Automated tests |
 
-- Configure FLASK_ENV=production, a unique SECRET_KEY, and SUPERADMIN_PASSWORD before initializing a production database.
-- If the initial superadmin was created earlier with the development default, change that account's password before deployment; setting SUPERADMIN_PASSWORD does not rotate it.
-- Run python init_db.py once against the intended database, then serve app:app with a production WSGI server such as Gunicorn.
-- Configure HTTPS at the hosting layer. Keep FLASK_DEBUG unset or set to 0.
-- Configure BOOTSTRAP_KEY before using the superadmin bootstrap endpoint in production.
-- Login, translation, speech, location guide, and complaint requests are rate limited per client address. Counts are kept in memory for each server process; behind a reverse proxy, configure the real client address or all visitors share one limit.
-- Image uploads must be JPG, PNG, GIF, or WebP, with a 5 MB request limit.
-- /test-gemini is restricted to the superadmin.
-- Run python init_db.py after upgrading to replace the old published password on an existing vapi_guest account.
-- No payment gateway is connected. The app does not charge cards, settle payments, or issue refunds.
-- A Gemini credential embedded in an earlier source version was removed. Rotate it in the provider console if it was ever active.
+The front end is server-rendered with Jinja, Bootstrap, and plain JavaScript. There is no build step.
 
-## Data and migration notes
+<details>
+<summary><strong>Main routes</strong></summary>
 
-- Passwords are stored as Werkzeug hashes. Existing plaintext password values are upgraded after a successful login. Databases with strict column-width enforcement may need user.password_hash widened to 255 characters.
-- Existing databases created before vehicle booking quantities were added may need vehicle_booking.quantity INTEGER NOT NULL DEFAULT 1. Apply this through a reviewed migration before deploying code that uses the field.
-- The app does not alter an existing schema when imported, and no migration runs automatically. Back up the database and apply reviewed migrations before deployment.
-- Wishlist entries use the existing database table. Room inventory summaries are synchronized from active room types; this change does not add columns.
-- Itinerary drafts, packing lists, expenses, document checklists, and emergency contacts are kept in browser storage. They are not synced between devices. Shared itinerary links contain signed itinerary data and are readable by anyone who has the link until it expires.
+| Area | Routes |
+| --- | --- |
+| Information | `/`, `/about`, `/contact`, `/help-center`, `/guides`, `/terms`, `/privacy` |
+| Account | `/register`, `/login`, `/logout`, `/account`, `/notifications`, `/forgot-password`, `/reset-password/<token>` |
+| Discovery | `/hotels`, `/hotel/<id>`, `/vehicle-rentals`, `/vehicle-rental/<id>` |
+| Booking | `/book/<hotel_id>`, `/book-room/<room_type_id>`, `/book-vehicle/<vehicle_id>` |
+| Traveler | `/user/dashboard`, `/manage-bookings`, `/manage-vehicle-bookings`, `/wishlist`, `/trips`, `/my-itineraries` |
+| Planning | `/itinerary-generator`, `/itinerary/share/<token>`, `/travel-tools`, `/travel-tools/<tool>`, `/translator`, `/food-recommendations`, `/location-blog` |
+| Hotel partner | `/hotel/dashboard`, `/hotel/profile/view`, `/hotel/profile/edit`, `/hotel/room-types/<hotel_id>` |
+| Rental partner | `/vehicle-rental-dashboard`, `/vehicle-rental-profile`, `/view-vehicles` |
+| Partner tools | `/partner/<kind>/<id>/photos`, `/partner/<kind>/<id>/calendar`, `/partner/<kind>/<id>/policy`, `/partner/earnings` |
+| Administration | `/admin/dashboard`, `/admin/complaints`, `/superadmin/dashboard`, `/superadmin/users` |
+| Calendar files | `/booking/<id>/calendar.ics`, `/vehicle-booking/<id>/calendar.ics` |
+| API | Availability, chat booking, translation, food, guides, complaints, geocoding, and voice endpoints under `/api` |
 
-## Verification snapshot
+</details>
 
-Checked on 2026-12-14 with Python 3.11 and Flask 3.0, not the versions pinned above:
+## Tests
 
-- The automated tests in tests/ cover booking rules and concurrency, status changes, permissions, the chat and voice channels, account changes, notifications, saved itineraries, calendar files, uploads, photos, blocked dates, cancellation terms, review replies, earnings, suspension, trips, password reset, and page loading for each role.
-- The booking, notification, account, and itinerary pages were tried in a browser with sample data, at desktop and phone widths.
-- Email was tested with a stand-in sender, never a real mail server. Live translation and speech providers were not exercised, and the concurrency check ran on SQLite only.
-- Online payments, a map view, and live flight status are not built; each needs an account with an outside provider.
+```bash
+python -m unittest discover tests
+```
+
+The tests use a temporary database and upload folder, never your own data. They cover booking rules (including two people booking the last room at once), permissions, the chat and voice channels, partner and admin tools, password reset, and page loading for each role.
+
+## Deploying
+
+1. Set `FLASK_ENV=production`, `SECRET_KEY`, and `SUPERADMIN_PASSWORD`.
+2. Run `python init_db.py` once against the production database.
+3. Serve with a WSGI server, for example `gunicorn app:app` on Linux, behind HTTPS.
+
+Also check:
+
+- **Rate limits** on login, translation, speech, guides, and complaints are counted in memory, per server process. Behind a reverse proxy, pass through the real client address, or all visitors share one limit.
+- **Uploads** are stored in `static/uploads/`, so that folder needs to persist between deployments. JPG, PNG, GIF, and WebP are accepted, up to 5 MB per request.
+- **Superadmin password:** if the account was ever created with the development default, change it under Account settings.
+- **Old Gemini key:** a key embedded in an earlier version of the source was removed. Revoke it in the provider console if it was ever active.
+
+## Upgrading an existing database
+
+1. Back up the database.
+2. Run `python init_db.py`. It adds any missing tables and replaces the old published password on the built-in `vapi_guest` account.
+3. Sign in again. Sessions are now tied to the password, so older ones end.
+
+`init_db.py` does **not** change existing tables. Very old databases may need these changes applied by hand:
+
+- `vehicle_booking.quantity INTEGER NOT NULL DEFAULT 1`
+- `user.password_hash` widened to 255 characters, if your database enforces column widths
+
+Old plaintext passwords are converted to hashes the next time each user signs in.
+
+## Voice booking API
+
+`POST /api/vapi/webhook` lets a voice assistant search and request bookings. It is off (returns 503) until `VAPI_WEBHOOK_SECRET` is set. Send the secret as an `X-VAPI-Secret` header or a Bearer token.
+
+| `action` | Fields |
+| --- | --- |
+| `ping` | none |
+| `list_hotels` | `city` (optional) |
+| `list_vehicles` | `city`, `vehicle_type` (both optional) |
+| `create_hotel_booking` | `username`, `hotel_name`, `check_in`, `check_out`; optional `city`, `rooms`, `guests` |
+| `create_vehicle_booking` | `username`, `vehicle_id`, `rental_company_id`, `pickup_date`, `return_date`; optional `num_vehicles` |
+| `get_booking_status` | `booking_reference`, `type` (`hotel` or `vehicle`) |
+
+Dates are `YYYY-MM-DD`.
+
+```json
+{
+  "action": "create_hotel_booking",
+  "username": "traveler1",
+  "hotel_name": "Harbour House",
+  "check_in": "2027-02-12",
+  "check_out": "2027-02-15",
+  "guests": 2
+}
+```
+
+The secret allows requests on behalf of any traveler by username, so share it only with your voice service.
+
+## Known limitations
+
+- No online payments, map view, or live flight status.
+- A group is placed in rooms of one type; room types are not mixed to fit a party.
+- Car rentals are not filtered by date in search; availability is checked when booking.
+- `list_vehicles` in the voice API does not return the IDs that `create_vehicle_booking` needs.
+- No database migration tool is set up.
+- Email, translation, and speech have not been verified against live providers.
+- Development and testing used Python 3.11 with Flask 3.0 on SQLite, which differs from the pinned versions in [requirements.txt](requirements.txt).
